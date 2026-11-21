@@ -1,0 +1,56 @@
+#import "Audio.h"
+#import "SpriteLoader.h"
+#import <AVFoundation/AVFoundation.h>
+
+@interface GameAudio ()
+@property (strong) AVAudioPlayer *music;
+@property (strong) NSArray<AVAudioPlayer *> *shots;
+@property (strong) NSArray<AVAudioPlayer *> *hits;
+@property (strong) NSArray<AVAudioPlayer *> *crashes;
+@property BOOL muted;
+@end
+
+@implementation GameAudio
+- (AVAudioPlayer *)player:(NSString *)name volume:(float)volume {
+    NSURL *url = assetURL([@"audio/" stringByAppendingString:name]);
+    if (!url) return nil;
+    AVAudioPlayer *player = [[AVAudioPlayer alloc] initWithContentsOfURL:url error:nil];
+    player.volume = volume;
+    [player prepareToPlay];
+    return player;
+}
+- (NSArray<AVAudioPlayer *> *)pool:(NSString *)name volume:(float)volume {
+    NSMutableArray *players = [NSMutableArray array];
+    for (int i = 0; i < 4; ++i) {
+        AVAudioPlayer *player = [self player:name volume:volume];
+        if (player) [players addObject:player];
+    }
+    return players;
+}
+- (instancetype)init {
+    if ((self = [super init])) {
+        _music = [self player:@"music.wav" volume:.25];
+        _music.numberOfLoops = -1;
+        _shots = [self pool:@"shot.wav" volume:.45];
+        _hits = [self pool:@"hit.wav" volume:.5];
+        _crashes = [self pool:@"crash.wav" volume:.6];
+        _muted = [[NSUserDefaults standardUserDefaults] boolForKey:@"ZombieHighwayMuted"];
+        if (!_muted) [_music play];
+    }
+    return self;
+}
+- (void)playFrom:(NSArray<AVAudioPlayer *> *)players {
+    if (self.muted) return;
+    // Несколько экземпляров дают эффектам накладываться друг на друга.
+    for (AVAudioPlayer *player in players) if (!player.playing) { player.currentTime = 0; [player play]; return; }
+}
+- (void)playShot { [self playFrom:self.shots]; }
+- (void)playHit { [self playFrom:self.hits]; }
+- (void)playCrash { [self playFrom:self.crashes]; }
+- (void)toggleMute {
+    self.muted = !self.muted;
+    [[NSUserDefaults standardUserDefaults] setBool:self.muted forKey:@"ZombieHighwayMuted"];
+    if (self.muted) [self.music pause]; else [self.music play];
+    if (self.muted) for (NSArray *pool in @[self.shots, self.hits, self.crashes]) for (AVAudioPlayer *p in pool) [p stop];
+}
+@end
