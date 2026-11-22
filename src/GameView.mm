@@ -2,6 +2,7 @@
 #import "SpriteLoader.h"
 #import "Audio.h"
 #include "Game.hpp"
+#include "RoadTiling.hpp"
 
 static void rect(CGContextRef c, CGFloat x, CGFloat y, CGFloat w, CGFloat h, CGFloat r, CGFloat g, CGFloat b) {
     CGContextSetRGBFillColor(c, r, g, b, 1);
@@ -32,33 +33,36 @@ static void drawCard(int index, NSString *symbol, NSString *name, NSString *deta
 }
 
 static NSRect skillRect(int index) { return NSMakeRect(85 + (index % 2)*320, 389 - (index/2)*68, 310, 62); }
-static void drawSkill(int index, NSString *iconName, NSString *name, NSString *detail, int level, int maxLevel, int points) {
+static void drawSkill(int index, NSString *iconName, NSString *name, NSString *detail, int level, int maxLevel, int points, BOOL unlocked) {
     NSRect box = skillRect(index);
     [[NSColor colorWithCalibratedRed:.13 green:.16 blue:.18 alpha:1] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:box xRadius:9 yRadius:9] fill];
-    NSImage *icon = [NSImage imageWithSystemSymbolName:iconName accessibilityDescription:name];
+    NSImage *icon = [NSImage imageWithSystemSymbolName:unlocked ? iconName : @"lock.fill" accessibilityDescription:name];
     if (icon) [icon drawInRect:NSMakeRect(box.origin.x+12,box.origin.y+30,20,20)];
     NSDictionary *title = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:14], NSForegroundColorAttributeName:NSColor.whiteColor};
     NSDictionary *small = @{NSFontAttributeName:[NSFont systemFontOfSize:11], NSForegroundColorAttributeName:[NSColor colorWithCalibratedWhite:.75 alpha:1]};
     NSDictionary *badge = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:11], NSForegroundColorAttributeName:level >= maxLevel ? NSColor.grayColor : (points > 0 ? NSColor.systemYellowColor : NSColor.grayColor)};
-    [name drawAtPoint:NSMakePoint(box.origin.x+38,box.origin.y+37) withAttributes:title];
+    [[NSString stringWithFormat:@"%d. %@", index + 1, name] drawAtPoint:NSMakePoint(box.origin.x+38,box.origin.y+37) withAttributes:title];
     [detail drawAtPoint:NSMakePoint(box.origin.x+12,box.origin.y+17) withAttributes:small];
-    [[NSString stringWithFormat:@"%d / %d · %@", level, maxLevel, level == maxLevel ? @"МАКС" : @"1 очко"] drawAtPoint:NSMakePoint(box.origin.x+12,box.origin.y+2) withAttributes:badge];
+    NSString *status = !unlocked ? @"СНАЧАЛА ОТКРОЙТЕ ПРЕДЫДУЩИЙ" : level == maxLevel ? @"МАКС" : @"1 очко";
+    [[NSString stringWithFormat:@"%d / %d · %@", level, maxLevel, status] drawAtPoint:NSMakePoint(box.origin.x+12,box.origin.y+2) withAttributes:badge];
 }
 
 @interface GameView () {
     Game game;
     BOOL mainMenu;
+    BOOL preparingSkills;
     int workshopTab;
     NSInteger bestScore;
+    BOOL bluePaint;
     NSTimer *timer;
     GameAudio *audio;
     unsigned heardShots, heardHits, heardCrashes;
     NSImage *roadSprite;
-    NSImage *roadAlt;
     NSImage *zombieFast;
     NSImage *zombieArmored;
     NSImage *zombieBoss;
+    NSImage *bossFrames[4];
     NSImage *laserSprite;
     NSImage *carSprite;
     NSImage *muzzleFlash;
@@ -78,10 +82,13 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         // Ресурсы загружаются один раз; путь не зависит от текущей директории.
         [self setBoundsSize:NSMakeSize(800, 600)]; // Логические координаты независимо от размера окна.
         roadSprite = loadSprite(@"road.png");
-        roadAlt = loadSprite(@"road_alt.png");
         zombieFast = loadSprite(@"zombie_fast.png");
         zombieArmored = loadSprite(@"zombie_armored.png");
         zombieBoss = loadSprite(@"zombie_boss.png");
+        bossFrames[0] = zombieBoss;
+        bossFrames[1] = loadSprite(@"zombie_boss_02.png");
+        bossFrames[2] = loadSprite(@"zombie_boss_03.png");
+        bossFrames[3] = loadSprite(@"zombie_boss_04.png");
         laserSprite = loadSprite(@"laser_beam.png");
         carSprite = loadSprite(@"car.png");
         muzzleFlash = loadSprite(@"muzzle_flash.png");
@@ -96,6 +103,7 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         audio = [GameAudio new];
         mainMenu = YES;
         bestScore = [[NSUserDefaults standardUserDefaults] integerForKey:@"ZombieHighwayBestScore"];
+        bluePaint = bestScore >= 15 && [[NSUserDefaults standardUserDefaults] boolForKey:@"ZombieHighwayBluePaint"];
         lastTime = CACurrentMediaTime();
         timer = [NSTimer scheduledTimerWithTimeInterval:1.0/60 target:self selector:@selector(tick:) userInfo:nil repeats:YES];
     }
@@ -103,39 +111,70 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
 }
 - (void)tick:(NSTimer *)sender {
     CFTimeInterval now = CACurrentMediaTime();
-    if (!mainMenu) game.update((float)(now - lastTime));
+    bool active = !mainMenu && !game.upgradeMenu && game.carHP > 0;
+    if (active) game.update((float)(now - lastTime));
     lastTime = now;
     if (game.score > bestScore) {
         bestScore = game.score;
         [[NSUserDefaults standardUserDefaults] setInteger:bestScore forKey:@"ZombieHighwayBestScore"];
     }
-    while (heardShots < game.shotsFired) { [audio playShot]; ++heardShots; }
+    while (heardShots < game.shotsFired) { [audio playShot:(int)game.weapon]; ++heardShots; }
     while (heardHits < game.hits) { [audio playHit]; ++heardHits; }
     while (heardCrashes < game.crashes) { [audio playCrash]; ++heardCrashes; }
+    // Статичное меню и пауза не требуют перерисовки 60 раз в секунду.
+    if (active) [self setNeedsDisplay:YES];
+}
+// Навыки настраиваются до начала забега; запуск не сбрасывает выбранные уровни.
+- (void)startRun {
+    mainMenu = NO; preparingSkills = NO; game.upgradeMenu = false;
+    game.skillsLocked = true; game.left = game.right = game.firing = false;
+    [self setNeedsDisplay:YES];
+}
+- (void)openSkills {
+    mainMenu = NO; preparingSkills = YES; game.upgradeMenu = true; workshopTab = 3;
+    [self setNeedsDisplay:YES];
+}
+- (void)backToMainMenu {
+    preparingSkills = NO; mainMenu = YES; game.upgradeMenu = false;
     [self setNeedsDisplay:YES];
 }
 - (void)keyDown:(NSEvent *)event {
-    if (event.keyCode == 46 && !event.isARepeat) { [audio toggleMute]; return; } // M
+    if (event.keyCode == 46 && !event.isARepeat) { [audio toggleMute]; return; }
     if (mainMenu) {
-        if (event.keyCode == 36 || event.keyCode == 49) { game.reset(); mainMenu = NO; game.upgradeMenu = true; workshopTab = 3; }
+        if (event.keyCode == 36 || event.keyCode == 49) [self startRun];
         return;
     }
-    if (event.keyCode == 48 && !event.isARepeat) { game.toggleUpgradeMenu(); return; } // Tab
-    if (game.upgradeMenu) return; // Покупки и выбор — только мышью.
+    if (preparingSkills) {
+        if ((event.keyCode == 48 || event.keyCode == 53) && !event.isARepeat) [self backToMainMenu];
+        return;
+    }
+    if (event.keyCode == 48 && !event.isARepeat) { workshopTab = 0; game.toggleUpgradeMenu(); [self setNeedsDisplay:YES]; return; }
+    if (game.upgradeMenu) return;
     if (event.keyCode == 123 || event.keyCode == 0) game.left = true;
     if (event.keyCode == 124 || event.keyCode == 2) game.right = true;
     if (event.keyCode == 49) { game.firing = true; game.shoot(); }
-    if (event.keyCode == 15 && game.carHP <= 0) game.reset();
+    if (event.keyCode == 15 && game.carHP <= 0) { game.reset(); mainMenu = YES; [self setNeedsDisplay:YES]; }
 }
 - (void)mouseDown:(NSEvent *)event {
-    if (!game.upgradeMenu || mainMenu) return;
     NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
-    for (int tab = 0; tab < 4; ++tab) {
-        if (NSPointInRect(point, NSMakeRect(85 + tab*130, 459, 120, 25))) { workshopTab = tab; [self setNeedsDisplay:YES]; return; }
+    if (mainMenu) {
+        if (NSPointInRect(point, NSMakeRect(270, 280, 260, 52))) [self startRun];
+        else if (NSPointInRect(point, NSMakeRect(270, 210, 260, 52))) [self openSkills];
+        else if (NSPointInRect(point, NSMakeRect(270, 155, 260, 42))) [audio toggleMute];
+        else if (NSPointInRect(point, NSMakeRect(270, 110, 260, 36)) && bestScore >= 15) {
+            bluePaint = !bluePaint;
+            [[NSUserDefaults standardUserDefaults] setBool:bluePaint forKey:@"ZombieHighwayBluePaint"];
+        }
+        return;
     }
-    if (workshopTab == 3) {
+    if (preparingSkills) {
+        if (NSPointInRect(point, NSMakeRect(410, 40, 270, 42))) { [self backToMainMenu]; return; }
         for (int i=0; i<10; ++i) if (NSPointInRect(point, skillRect(i))) { game.upgradeMachineSkill(i); [self setNeedsDisplay:YES]; return; }
         return;
+    }
+    if (!game.upgradeMenu) return;
+    for (int tab = 0; tab < 3; ++tab) {
+        if (NSPointInRect(point, NSMakeRect(85 + tab*130, 459, 120, 25))) { workshopTab = tab; [self setNeedsDisplay:YES]; return; }
     }
     for (int i = 0; i < 6; ++i) if (NSPointInRect(point, cardRect(i))) {
         if (workshopTab == 0) {
@@ -159,20 +198,38 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
     CGContextRef c = NSGraphicsContext.currentContext.CGContext;
     CGContextSaveGState(c);
     CGContextScaleCTM(c, self.bounds.size.width / 800.0, self.bounds.size.height / 600.0);
+    if (game.shakeTime > 0 && !mainMenu && !game.upgradeMenu) CGContextTranslateCTM(c, 3 * std::sin(game.animationTime*85), 2 * std::cos(game.animationTime*63));
     if (roadSprite) {
-        // Два одинаковых участка едут вниз и заменяют друг друга за границей экрана.
+        // Отражаем каждый второй участок: одинаковые края примыкают друг к другу.
+        // Это убирает ступеньку обочины и жёлтой разметки между разными PNG.
         const CGFloat tileHeight = 1200;
         CGFloat offset = std::fmod(game.distance, tileHeight);
         int section = (int)(game.distance / tileHeight);
         for (int tile = 0; tile < 2; ++tile) {
-            NSImage *road = roadAlt && ((section + tile) % 2) ? roadAlt : roadSprite;
-            [road drawInRect:NSMakeRect(0, tile * tileHeight - offset, 800, tileHeight)
-                    fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+            CGFloat y = tile * tileHeight - offset;
+            CGContextSaveGState(c);
+            if (roadTileFlipped(section + tile)) {
+                CGContextTranslateCTM(c, 0, 2 * y + tileHeight);
+                CGContextScaleCTM(c, 1, -1);
+            }
+            [roadSprite drawInRect:NSMakeRect(0, y, 800, tileHeight)
+                          fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+            CGContextRestoreGState(c);
         }
     } else {
         // Играть можно и без файла с картой.
         rect(c, 0, 0, 800, 600, .20, .33, .18);
         rect(c, 180, 0, 440, 600, .18, .19, .20);
+    }
+    // Декорации за пределами проезжей части не мешают управлению.
+    for (int i=-1; i<4; ++i) {
+        CGFloat y = i*250 - std::fmod(game.distance, 250.f);
+        rect(c, 42, y+50, 38, 68, .20, .18, .17);
+        rect(c, 48, y+72, 26, 16, .27, .32, .30);
+        rect(c, 715, y+120, 43, 56, .22, .19, .16);
+        rect(c, 722, y+140, 28, 13, .28, .30, .27);
+        circle(c, 115, y+190, 6, .35, .29, .19);
+        circle(c, 680, y+40, 9, .35, .29, .19);
     }
     // Препятствия и предметы отличаются формой и цветом.
     for (const auto &o : game.obstacles) {
@@ -198,7 +255,10 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         CGContextScaleCTM(c, scale, scale);
         // При попадании временно показываем позу реакции, затем возвращаем цикл ходьбы.
         bool secondStep = std::sin(game.animationTime * 8 + z.x * .05) > 0;
-        NSImage *variant = z.type == ZombieType::Fast ? zombieFast : z.type == ZombieType::Armored ? zombieArmored : z.type == ZombieType::Boss ? zombieBoss : nil;
+        // У босса отдельный цикл ходьбы; при отсутствии кадра используем исходный.
+        int bossFrame = ((int)(game.animationTime * 6)) % 4;
+        NSImage *bossPose = bossFrames[bossFrame] ? bossFrames[bossFrame] : zombieBoss;
+        NSImage *variant = z.type == ZombieType::Fast ? zombieFast : z.type == ZombieType::Armored ? zombieArmored : z.type == ZombieType::Boss ? bossPose : nil;
         NSImage *pose = variant ? variant : (z.hitTime > 0 && zombieHit ? zombieHit : (secondStep && zombieStep ? zombieStep : zombieSprite));
         if (pose) [pose drawInRect:NSMakeRect(-23, -27, 46, 58) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
         else circle(c, 0, 0, 13, .5, .7, .3);
@@ -248,13 +308,19 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         if (impactSprite) [impactSprite drawInRect:NSMakeRect(hit.x-size/2, hit.y-size/2, size, size) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0-progress];
     }
     float x = game.carX;
+    CGFloat recoil = game.recoilTime > 0 ? 3 : 0;
     if (carSprite) {
-        [carSprite drawInRect:NSMakeRect(x-38, 61, 76, 96)
+        [carSprite drawInRect:NSMakeRect(x-38, 61-recoil, 76, 96)
                      fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
     } else {
         // Запасной рисунок, если файл спрайта отсутствует.
         rect(c, x-30, 65, 60, 80, .68, .10, .09);
         rect(c, x-3, 136, 6, 20, .45, .47, .48);
+    }
+    if (bluePaint) {
+        CGContextSetRGBFillColor(c, .18, .72, .9, .8);
+        CGContextFillRect(c, CGRectMake(x-18, 68-recoil, 5, 65));
+        CGContextFillRect(c, CGRectMake(x+13, 68-recoil, 5, 65));
     }
     if (muzzleFlash && game.flashTime > 0) {
         // Три последовательные фазы одной нарисованной вспышки: рост, пик и затухание.
@@ -270,9 +336,11 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         CGContextFillRect(c, CGRectMake(0, 0, 800, 600));
     }
     CGContextRestoreGState(c);
-    NSDictionary *damageStyle = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:16], NSForegroundColorAttributeName:NSColor.whiteColor};
+    NSDictionary *damageStyle = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:12], NSForegroundColorAttributeName:NSColor.whiteColor};
+    NSDictionary *critStyle = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:21], NSForegroundColorAttributeName:[NSColor colorWithCalibratedRed:1 green:.72 blue:.2 alpha:1]};
     for (const auto &d : game.damageTexts) {
-        [[NSString stringWithFormat:@"-%d", d.amount] drawAtPoint:NSMakePoint(d.x+12, d.y+28+(1-d.time/.8)*28) withAttributes:damageStyle];
+        NSString *label = d.critical ? [NSString stringWithFormat:@"КРИТ -%d", d.amount] : [NSString stringWithFormat:@"-%d", d.amount];
+        [label drawAtPoint:NSMakePoint(d.x+12, d.y+28+(1-d.time/.8)*28) withAttributes:d.critical ? critStyle : damageStyle];
     }
     NSDictionary *style = @{NSFontAttributeName: [NSFont boldSystemFontOfSize:20], NSForegroundColorAttributeName: NSColor.whiteColor};
     [[NSString stringWithFormat:@"Зомби: %d", game.score] drawAtPoint:NSMakePoint(20, self.bounds.size.height-42) withAttributes:style];
@@ -286,9 +354,22 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         [[NSColor colorWithCalibratedWhite:.12 alpha:.9] setFill]; NSRectFill(NSMakeRect(585, 520, 140, 7));
         [[NSColor colorWithCalibratedRed:.2 green:.75 blue:1 alpha:1] setFill]; NSRectFill(NSMakeRect(585, 520, 140.f * (game.laserLock > 0 ? game.laserLock / 2.f : game.laserHeat), 7));
     }
+    const Zombie *boss = nullptr;
+    for (const auto &z : game.zombies) if (z.type == ZombieType::Boss) { boss = &z; break; }
+    if (boss && !mainMenu && !game.upgradeMenu) {
+        [[NSColor colorWithCalibratedWhite:.08 alpha:.9] setFill]; NSRectFill(NSMakeRect(250, 574, 300, 12));
+        [[NSColor colorWithCalibratedRed:.9 green:.18 blue:.12 alpha:1] setFill]; NSRectFill(NSMakeRect(250, 574, 300.f * std::max(0,boss->hp) / boss->maxHP, 12));
+        [[NSString stringWithFormat:@"БОСС · ФАЗА %d / 3", 4-boss->bossPhase] drawAtPoint:NSMakePoint(337, 555) withAttributes:hint];
+    }
+    if (game.bossWarning > 0 && !mainMenu && !game.upgradeMenu) {
+        NSDictionary *warning = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:23], NSForegroundColorAttributeName:NSColor.systemRedColor};
+        [boss ? @"БОСС В АТАКЕ!" : @"ВНИМАНИЕ: БОСС!" drawAtPoint:NSMakePoint(310, 475) withAttributes:warning];
+    }
+    if (game.bossWinNotice > 0 && !mainMenu && !game.upgradeMenu) [@"БОСС ПОБЕЖДЁН · +10 МОНЕТ" drawAtPoint:NSMakePoint(295, 450) withAttributes:style];
     if (game.waveNotice > 0 && !mainMenu && !game.upgradeMenu) {
         NSDictionary *waveStyle = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:27], NSForegroundColorAttributeName:NSColor.whiteColor};
         [[NSString stringWithFormat:@"ВОЛНА %d", game.wave] drawAtPoint:NSMakePoint(330, 520) withAttributes:waveStyle];
+        if (game.wave > 1) [[NSString stringWithFormat:@"Прошлая волна: %d зомби · +3 монеты", game.lastWaveKills] drawAtPoint:NSMakePoint(285, 495) withAttributes:hint];
     }
     if (game.laserLock > 0 && game.weapon == Weapon::Laser) [@"ЛАЗЕР ОСТЫВАЕТ" drawAtPoint:NSMakePoint(610, 565) withAttributes:hint];
     [[NSString stringWithFormat:@"Волна: %d", game.wave] drawAtPoint:NSMakePoint(20, self.bounds.size.height-110) withAttributes:hint];
@@ -301,10 +382,10 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         [[NSColor colorWithCalibratedRed:.075 green:.09 blue:.1 alpha:.98] setFill]; [panel fill];
         NSDictionary *heading = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:27], NSForegroundColorAttributeName:NSColor.whiteColor};
         NSDictionary *sub = @{NSFontAttributeName:[NSFont systemFontOfSize:13], NSForegroundColorAttributeName:[NSColor colorWithCalibratedWhite:.75 alpha:1]};
-        [@"МАСТЕРСКАЯ" drawAtPoint:NSMakePoint(85, 490) withAttributes:heading];
-        [[NSString stringWithFormat:@"МОНЕТЫ: %d", game.coins] drawAtPoint:NSMakePoint(570, 498) withAttributes:heading];
+        [preparingSkills ? @"НАВЫКИ ПУЛЕМЁТА" : @"МАСТЕРСКАЯ" drawAtPoint:NSMakePoint(85, 490) withAttributes:heading];
+        if (!preparingSkills) [[NSString stringWithFormat:@"МОНЕТЫ: %d", game.coins] drawAtPoint:NSMakePoint(570, 498) withAttributes:heading];
         NSArray<NSString *> *tabs = @[@"УЛУЧШЕНИЯ", @"ОРУЖИЕ", @"БОЕПРИПАСЫ", @"ПУЛЕМЁТ"];
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < (preparingSkills ? 0 : 3); ++i) {
             NSRect tab = NSMakeRect(85+i*130, 459, 120, 25);
             [[NSColor colorWithCalibratedWhite:i==workshopTab ? .32 : .17 alpha:1] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:tab xRadius:5 yRadius:5] fill];
@@ -337,25 +418,46 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
             NSArray *names = @[@"Критический шанс", @"Сила крита", @"Рикошет", @"Тяжёлые пули", @"Темп огня", @"Начальная скорость", @"Пробитие", @"Поджог", @"Замедление", @"Охотник за наградой"];
             NSArray *desc = @[@"+10% шанса критического удара", @"+1× к множителю критического урона", @"После попадания ищет следующую цель впереди", @"+1 урона пулемёта за уровень", @"+20% к скорострельности за уровень", @"+25% скорости пуль за уровень", @"Пуля проходит через одного зомби", @"Поджигает на 2–4 секунды", @"Замедляет на 2–4 секунды", @"+1 монета за убийство за уровень"];
             NSArray *icons = @[@"scope", @"burst.fill", @"arrow.triangle.turn.up.right.diamond.fill", @"arrow.up.circle.fill", @"bolt.fill", @"hare.fill", @"arrow.up.to.line", @"flame.fill", @"snowflake", @"dollarsign.circle.fill"];
-            for (int i=0; i<10; ++i) drawSkill(i, icons[i], names[i], desc[i], game.machineSkills[i], Game::machineSkillMax(i), game.skillPoints);
-            [[NSString stringWithFormat:@"ОЧКИ НАВЫКОВ: %d · +1 ЗА ВОЛНУ", game.skillPoints] drawAtPoint:NSMakePoint(85, 70) withAttributes:sub];
+            for (int i=0; i<10; ++i) drawSkill(i, icons[i], names[i], desc[i], game.machineSkills[i], Game::machineSkillMax(i), game.skillPoints, game.machineSkillUnlocked(i));
+            [[NSString stringWithFormat:@"ОЧКИ: %d · НАВЫКИ ОТКРЫВАЮТСЯ ПО ПОРЯДКУ", game.skillPoints] drawAtPoint:NSMakePoint(85, 70) withAttributes:sub];
         }
-        [@"TAB — ВЕРНУТЬСЯ В ИГРУ" drawAtPoint:NSMakePoint(420, 55) withAttributes:sub];
+        if (preparingSkills) {
+            [[NSColor colorWithCalibratedRed:.18 green:.23 blue:.25 alpha:1] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(410, 40, 270, 42) xRadius:8 yRadius:8] fill];
+            [@"НАЗАД В ГЛАВНОЕ МЕНЮ" drawAtPoint:NSMakePoint(430, 54) withAttributes:sub];
+        } else [@"TAB — ВЕРНУТЬСЯ В ИГРУ" drawAtPoint:NSMakePoint(420, 55) withAttributes:sub];
     }
     if (mainMenu) {
-        [[NSColor colorWithCalibratedWhite:0 alpha:.86] setFill];
-        NSRectFill(NSMakeRect(0, 0, self.bounds.size.width, self.bounds.size.height));
-        NSDictionary *title = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:38], NSForegroundColorAttributeName:NSColor.whiteColor};
-        NSDictionary *line = @{NSFontAttributeName:[NSFont systemFontOfSize:19], NSForegroundColorAttributeName:NSColor.whiteColor};
-        [@"ZOMBIE HIGHWAY" drawAtPoint:NSMakePoint(210, 390) withAttributes:title];
-        [@"Enter или пробел — начать игру" drawAtPoint:NSMakePoint(250, 320) withAttributes:line];
-        [@"M — включить или выключить звук" drawAtPoint:NSMakePoint(250, 280) withAttributes:line];
-        [[NSString stringWithFormat:@"Рекорд: %ld зомби", (long)bestScore] drawAtPoint:NSMakePoint(250, 230) withAttributes:line];
+        [[NSColor colorWithCalibratedRed:.025 green:.035 blue:.04 alpha:.86] setFill]; NSRectFill(self.bounds);
+        NSBezierPath *panel = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(200, 105, 400, 400) xRadius:22 yRadius:22];
+        [[NSColor colorWithCalibratedRed:.08 green:.10 blue:.11 alpha:.96] setFill]; [panel fill];
+        [[NSColor colorWithCalibratedRed:.9 green:.32 blue:.12 alpha:1] setFill]; NSRectFill(NSMakeRect(230, 466, 340, 3));
+        NSDictionary *title = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:32], NSForegroundColorAttributeName:NSColor.whiteColor};
+        NSDictionary *subtitle = @{NSFontAttributeName:[NSFont systemFontOfSize:13], NSForegroundColorAttributeName:[NSColor colorWithCalibratedWhite:.7 alpha:1]};
+        NSDictionary *button = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:18], NSForegroundColorAttributeName:NSColor.whiteColor};
+        [@"ZOMBIE HIGHWAY" drawAtPoint:NSMakePoint(253, 420) withAttributes:title];
+        [@"ВЫЖИВАЙ. УЛУЧШАЙ. УНИЧТОЖАЙ." drawAtPoint:NSMakePoint(267, 393) withAttributes:subtitle];
+        NSArray *labels = @[@"НАЧАТЬ ИГРУ", @"НАВЫКИ ПУЛЕМЁТА", @"ВКЛЮЧИТЬ / ВЫКЛЮЧИТЬ ЗВУК", bestScore >= 15 ? (bluePaint ? @"ОБЛИК: ГОЛУБОЙ" : @"ОБЛИК: СТАНДАРТНЫЙ") : @"ОБЛИК: ОТКРОЕТСЯ НА 15 УБИЙСТВАХ"];
+        NSRect boxes[] = {NSMakeRect(270,280,260,52), NSMakeRect(270,210,260,52), NSMakeRect(270,155,260,42), NSMakeRect(270,110,260,36)};
+        for (int i=0;i<4;++i) {
+            [[NSColor colorWithCalibratedRed:i==0 ? .77 : .16 green:i==0 ? .23 : .19 blue:i==0 ? .10 : .20 alpha:1] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:boxes[i] xRadius:10 yRadius:10] fill];
+            NSDictionary *attrs = i>=2 ? subtitle : button;
+            NSSize textSize = [labels[i] sizeWithAttributes:attrs];
+            [labels[i] drawAtPoint:NSMakePoint(NSMidX(boxes[i])-textSize.width/2, NSMidY(boxes[i])-textSize.height/2) withAttributes:attrs];
+        }
+        [[NSString stringWithFormat:@"РЕКОРД: %ld    ·    ОЧКИ НАВЫКОВ: %d", (long)bestScore, game.skillPoints] drawAtPoint:NSMakePoint(246, 78) withAttributes:subtitle];
+        [@"ENTER — старт    ·    M — звук" drawAtPoint:NSMakePoint(290, 52) withAttributes:subtitle];
     }
     if (!mainMenu && game.carHP <= 0) {
-        NSDictionary *large = @{NSFontAttributeName: [NSFont boldSystemFontOfSize:32], NSForegroundColorAttributeName: NSColor.whiteColor};
-        [@"МАШИНА СЛОМАНА" drawAtPoint:NSMakePoint(self.bounds.size.width/2-180, self.bounds.size.height/2) withAttributes:large];
-        [@"Нажмите R, чтобы начать заново" drawAtPoint:NSMakePoint(self.bounds.size.width/2-110, self.bounds.size.height/2-30) withAttributes:hint];
+        [[NSColor colorWithCalibratedWhite:0 alpha:.85] setFill]; NSRectFill(self.bounds);
+        NSDictionary *large = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:31], NSForegroundColorAttributeName:NSColor.whiteColor};
+        NSDictionary *line = @{NSFontAttributeName:[NSFont systemFontOfSize:19], NSForegroundColorAttributeName:NSColor.whiteColor};
+        [@"ЗАБЕГ ЗАВЕРШЁН" drawAtPoint:NSMakePoint(240, 390) withAttributes:large];
+        [[NSString stringWithFormat:@"Волна: %d    Уничтожено: %d", game.wave, game.score] drawAtPoint:NSMakePoint(245, 345) withAttributes:line];
+        [[NSString stringWithFormat:@"Заработано монет: %d    Боссов: %u", game.earnedCoins, game.bossWins] drawAtPoint:NSMakePoint(245, 310) withAttributes:line];
+        [[NSString stringWithFormat:@"Рекорд: %ld", (long)bestScore] drawAtPoint:NSMakePoint(245, 275) withAttributes:line];
+        [@"R — вернуться в главное меню" drawAtPoint:NSMakePoint(245, 225) withAttributes:line];
     }
 }
 @end

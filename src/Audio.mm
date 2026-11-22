@@ -4,7 +4,7 @@
 
 @interface GameAudio ()
 @property (strong) AVAudioPlayer *music;
-@property (strong) NSArray<AVAudioPlayer *> *shots;
+@property (strong) NSArray<NSArray<AVAudioPlayer *> *> *weapons;
 @property (strong) NSArray<AVAudioPlayer *> *hits;
 @property (strong) NSArray<AVAudioPlayer *> *crashes;
 @property BOOL muted;
@@ -31,7 +31,7 @@
     if ((self = [super init])) {
         _music = [self player:@"music.wav" volume:.25];
         _music.numberOfLoops = -1;
-        _shots = [self pool:@"shot.wav" volume:.45];
+        _weapons = @[[self pool:@"shot.wav" volume:.45], [self pool:@"double.wav" volume:.45], [self pool:@"shotgun.wav" volume:.5], [self pool:@"flamethrower.wav" volume:.4], [self pool:@"rocket.wav" volume:.5], [self pool:@"laser.wav" volume:.4]];
         _hits = [self pool:@"hit.wav" volume:.5];
         _crashes = [self pool:@"crash.wav" volume:.6];
         _muted = [[NSUserDefaults standardUserDefaults] boolForKey:@"ZombieHighwayMuted"];
@@ -44,13 +44,16 @@
     // Несколько экземпляров дают эффектам накладываться друг на друга.
     for (AVAudioPlayer *player in players) if (!player.playing) { player.currentTime = 0; [player play]; return; }
 }
-- (void)playShot { [self playFrom:self.shots]; }
+- (void)playShot:(int)weapon { if (weapon >= 0 && weapon < (int)self.weapons.count) [self playFrom:self.weapons[weapon]]; }
 - (void)playHit { [self playFrom:self.hits]; }
 - (void)playCrash { [self playFrom:self.crashes]; }
 - (void)toggleMute {
     self.muted = !self.muted;
     [[NSUserDefaults standardUserDefaults] setBool:self.muted forKey:@"ZombieHighwayMuted"];
     if (self.muted) [self.music pause]; else [self.music play];
-    if (self.muted) for (NSArray *pool in @[self.shots, self.hits, self.crashes]) for (AVAudioPlayer *p in pool) [p stop];
+    if (self.muted) {
+        for (NSArray *pool in self.weapons) for (AVAudioPlayer *p in pool) [p stop];
+        for (NSArray *pool in @[self.hits, self.crashes]) for (AVAudioPlayer *p in pool) [p stop];
+    }
 }
 @end
