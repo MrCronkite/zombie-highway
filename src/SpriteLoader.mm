@@ -4,6 +4,11 @@
 #import <ImageIO/ImageIO.h>
 
 NSURL *assetURL(NSString *name) {
+    // В .app ресурсы лежат внутри пакета; консольная сборка использует соседнюю папку assets.
+    NSBundle *bundle = [NSBundle mainBundle];
+    if ([[[bundle bundlePath] pathExtension].lowercaseString isEqualToString:@"app"] && bundle.resourceURL) {
+        return [[[bundle.resourceURL URLByAppendingPathComponent:@"assets" isDirectory:YES] URLByAppendingPathComponent:name] absoluteURL];
+    }
     char executable[PATH_MAX];
     uint32_t size = sizeof(executable);
     if (_NSGetExecutablePath(executable, &size) != 0) return nil;
@@ -22,7 +27,7 @@ NSImage *loadSprite(NSString *name) {
     // Уменьшаем маленькие спрайты один раз при загрузке, а не в каждом кадре.
     // Дорога остаётся большой; остальные размеры учитывают экран Retina.
     NSInteger maxPixels = 384;
-    if ([name hasPrefix:@"road"]) maxPixels = 2048;
+    if ([name hasPrefix:@"road"] || [name isEqualToString:@"menu_background.png"]) maxPixels = 2048;
     else if ([name isEqualToString:@"laser_beam.png"]) maxPixels = 1024;
     else if ([name isEqualToString:@"bullet.png"]) maxPixels = 128;
     else if ([name hasPrefix:@"flame_"]) maxPixels = 256;

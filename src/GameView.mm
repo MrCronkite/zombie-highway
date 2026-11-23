@@ -59,6 +59,7 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
     GameAudio *audio;
     unsigned heardShots, heardHits, heardCrashes;
     NSImage *roadSprite;
+    NSImage *menuBackground;
     NSImage *zombieFast;
     NSImage *zombieArmored;
     NSImage *zombieBoss;
@@ -82,6 +83,7 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         // Ресурсы загружаются один раз; путь не зависит от текущей директории.
         [self setBoundsSize:NSMakeSize(800, 600)]; // Логические координаты независимо от размера окна.
         roadSprite = loadSprite(@"road.png");
+        menuBackground = loadSprite(@"menu_background.png");
         zombieFast = loadSprite(@"zombie_fast.png");
         zombieArmored = loadSprite(@"zombie_armored.png");
         zombieBoss = loadSprite(@"zombie_boss.png");
@@ -428,7 +430,9 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         } else [@"TAB — ВЕРНУТЬСЯ В ИГРУ" drawAtPoint:NSMakePoint(420, 55) withAttributes:sub];
     }
     if (mainMenu) {
-        [[NSColor colorWithCalibratedRed:.025 green:.035 blue:.04 alpha:.86] setFill]; NSRectFill(self.bounds);
+        // Иллюстрация под меню; затемняем её слегка, а не скрываем целиком.
+        if (menuBackground) [menuBackground drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+        [[NSColor colorWithCalibratedRed:.025 green:.035 blue:.04 alpha:menuBackground ? .18 : .86] setFill]; NSRectFillUsingOperation(self.bounds, NSCompositingOperationSourceOver);
         NSBezierPath *panel = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(200, 105, 400, 400) xRadius:22 yRadius:22];
         [[NSColor colorWithCalibratedRed:.08 green:.10 blue:.11 alpha:.96] setFill]; [panel fill];
         [[NSColor colorWithCalibratedRed:.9 green:.32 blue:.12 alpha:1] setFill]; NSRectFill(NSMakeRect(230, 466, 340, 3));

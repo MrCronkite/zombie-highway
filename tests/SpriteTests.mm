@@ -6,9 +6,10 @@
 
 int main() { @autoreleasepool {
     NSImage *road = loadSprite(@"road.png");
+    NSImage *menu = loadSprite(@"menu_background.png");
     NSImage *boss = loadSprite(@"zombie_boss.png");
     NSImage *bullet = loadSprite(@"bullet.png");
-    assert(road && boss && bullet);
+    assert(road && menu && boss && bullet);
     NSRect bounds = NSZeroRect;
     CGImageRef image = [boss CGImageForProposedRect:&bounds context:nil hints:nil];
     assert(image && CGImageGetWidth(image) <= 384 && CGImageGetHeight(image) <= 384);
