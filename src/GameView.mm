@@ -2,7 +2,12 @@
 #import "SpriteLoader.h"
 #import "Audio.h"
 #include "Game.hpp"
-#include "RoadTiling.hpp"
+#include "AnimatedMesh.hpp"
+#include <algorithm>
+#include "ChaseRoad.hpp"
+#include "BloodImpact.hpp"
+#include "CasingVFX.hpp"
+#include "RoadDepth.hpp"
 
 static void rect(CGContextRef c, CGFloat x, CGFloat y, CGFloat w, CGFloat h, CGFloat r, CGFloat g, CGFloat b) {
     CGContextSetRGBFillColor(c, r, g, b, 1);
@@ -12,6 +17,113 @@ static void circle(CGContextRef c, CGFloat x, CGFloat y, CGFloat radius, CGFloat
     CGContextSetRGBFillColor(c, r, g, b, 1);
     CGContextFillEllipseInRect(c, CGRectMake(x-radius, y-radius, radius*2, radius*2));
 }
+
+static CGImageRef createMeshImage(const unsigned char *modelPixels, int side) {
+    CFDataRef data = CFDataCreate(nullptr, modelPixels, side * side * 4);
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = CGImageCreate(side, side, 8, 32, side * 4, rgb,
+        kCGImageAlphaPremultipliedLast, provider, nullptr, true, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(rgb);
+    CGDataProviderRelease(provider);
+    CFRelease(data);
+    return image;
+}
+
+static NSImage *makeBodyImage(AnimatedMesh &mesh) {
+    constexpr int resolution = AnimatedMesh::size;
+    const auto *pixels = mesh.render(0,0,resolution,1.52f);
+    if (!pixels) return nil;
+    CGImageRef image = createMeshImage(pixels,resolution);
+    NSImage *body = [[NSImage alloc] initWithCGImage:image size:NSMakeSize(58,58)];
+    CGImageRelease(image);
+    return body;
+}
+
+static void drawTracer(CGContextRef c, const Tracer &trace, ChaseCamera camera, float recoil) {
+    const float life = std::clamp(trace.time / Tracer::duration, 0.f, 1.f);
+    const float x = camera.x(trace.carX,100) + trace.laneOffset * (17.75f / 12.f);
+    const float y = camera.screenY(100) + 104 - recoil;
+    const float endX = camera.x(trace.carX + trace.laneOffset,trace.endY);
+    const float endY = std::max(y + 8, camera.screenY(trace.endY) + 12 * camera.scale(trace.endY));
+    const float age = Tracer::duration - trace.time;
+    const float flight = .065f + .035f * std::clamp((trace.endY-155.f)/1000.f,0.f,1.f);
+    const float position = std::clamp(age / flight,0.f,1.f);
+    const float after = std::clamp((age-flight)/(Tracer::duration-flight),0.f,1.f);
+    const float dx = endX-x, dy = endY-y;
+    const float distance = std::hypot(dx,dy);
+    const float head = distance * position;
+    const float tail = std::min(head, (29.f+27.f*(1-position))*(1-after));
+
+    CGContextSaveGState(c);
+    CGContextSetBlendMode(c,kCGBlendModePlusLighter);
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c,x,y);
+    CGContextRotateCTM(c,std::atan2(dy,dx));
+    if (tail > .75f) {
+        const float thickness = (1.45f-.50f*position)*(1-.8f*after);
+        // Хвост расширяется у головки и постепенно теряет цвет к заднему краю.
+        static NSGradient *ember = [[NSGradient alloc] initWithColorsAndLocations:
+            [NSColor colorWithCalibratedRed:1 green:.20 blue:.025 alpha:0], 0.,
+            [NSColor colorWithCalibratedRed:1 green:.33 blue:.08 alpha:.28], .48,
+            [NSColor colorWithCalibratedRed:1 green:.75 blue:.36 alpha:.82], 1., nil];
+        CGContextSetAlpha(c,1-after);
+        CGContextSetRGBFillColor(c,1,.29,.035,.23);
+        CGContextFillEllipseInRect(c,CGRectMake(head-tail,-thickness*2.7,tail+2,thickness*5.4));
+        CGContextBeginPath(c);
+        CGContextMoveToPoint(c,head-tail,0);
+        CGContextAddLineToPoint(c,head-tail*.25,-thickness);
+        CGContextAddLineToPoint(c,head+1,-thickness*.63);
+        CGContextAddLineToPoint(c,head+1,thickness*.63);
+        CGContextAddLineToPoint(c,head-tail*.25,thickness);
+        CGContextClosePath(c);
+        CGContextClip(c);
+        [ember drawFromPoint:NSMakePoint(head-tail,0) toPoint:NSMakePoint(head+1,0) options:0];
+    }
+    CGContextRestoreGState(c);
+    if (age <= flight) {
+        CGContextSaveGState(c);
+        CGContextTranslateCTM(c,x+dx*position,y+dy*position);
+        CGContextRotateCTM(c,std::atan2(dy,dx));
+        float size = 1.f-.35f*position;
+        CGContextSetRGBFillColor(c,1,.38,.07,.45);
+        CGContextFillEllipseInRect(c,CGRectMake(-5*size,-2*size,9*size,4*size));
+        CGContextSetRGBFillColor(c,1,.94,.72,.92);
+        CGContextFillEllipseInRect(c,CGRectMake(-3*size,-.88f*size,5*size,1.76f*size));
+        CGContextRestoreGState(c);
+    }
+
+    const float flash = std::max(0.f, 2 * life - 1);
+    CGContextSetRGBFillColor(c,1,.41,.06,.36f*flash);
+    CGContextFillEllipseInRect(c,CGRectMake(x-9*flash,y-6*flash,18*flash,18*flash));
+    CGContextSetRGBFillColor(c,1,.94,.70,flash);
+    CGContextFillEllipseInRect(c,CGRectMake(x-3*flash,y-3*flash,6*flash,10*flash));
+    if (trace.hit && age >= flight) {
+        const float travel = 4 + 16 * after;
+        CGContextSetRGBStrokeColor(c,1,.63,.24,1-after);
+        CGContextSetLineWidth(c,1.15);
+        for (int i = 0; i < 6; ++i) {
+            float angle = .52f + 1.047f*i;
+            float sx = std::cos(angle), sy = std::sin(angle);
+            CGContextMoveToPoint(c,endX+sx*(travel-4),endY+sy*(travel-4));
+            CGContextAddLineToPoint(c,endX+sx*travel,endY+sy*travel);
+        }
+        CGContextStrokePath(c);
+    }
+    CGContextRestoreGState(c);
+}
+
+// Локальная система координат объекта включает перспективный размер и положение.
+struct ProjectObject {
+    CGContextRef context;
+    ProjectObject(CGContextRef c, ChaseCamera camera, float x, float y) : context(c) {
+        CGContextSaveGState(c);
+        CGContextTranslateCTM(c, camera.x(x,y), camera.screenY(y));
+        CGContextScaleCTM(c, camera.scale(y), camera.scale(y));
+        CGContextTranslateCTM(c,-x,-y);
+    }
+    ~ProjectObject() { CGContextRestoreGState(context); }
+};
 
 // Карточки мастерской используют одну сетку для отрисовки и обработки нажатий.
 static NSRect cardRect(int index) {
@@ -32,6 +144,8 @@ static void drawCard(int index, NSString *symbol, NSString *name, NSString *deta
     [price drawAtPoint:NSMakePoint(box.origin.x+16, box.origin.y+9) withAttributes:cost];
 }
 
+static NSRect resetSkillsRect() { return NSMakeRect(85, 40, 250, 37); }
+static NSString *const skillsKey = @"ZombieHighwayMachineSkills";
 static NSRect skillRect(int index) { return NSMakeRect(85 + (index % 2)*320, 389 - (index/2)*68, 310, 62); }
 static void drawSkill(int index, NSString *iconName, NSString *name, NSString *detail, int level, int maxLevel, int points, BOOL unlocked) {
     NSRect box = skillRect(index);
@@ -58,12 +172,15 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
     NSTimer *timer;
     GameAudio *audio;
     unsigned heardShots, heardHits, heardCrashes;
-    NSImage *roadSprite;
+    ChaseRoad road;
+    NSImage *vehicleImage;
+    int vehicleConfiguration;
     NSImage *menuBackground;
     NSImage *zombieFast;
     NSImage *zombieArmored;
     NSImage *zombieBoss;
-    NSImage *bossFrames[4];
+    AnimatedMesh bossModel, fastRun, fastHit;
+    NSImage *fastBody, *bossBody;
     NSImage *laserSprite;
     NSImage *carSprite;
     NSImage *muzzleFlash;
@@ -71,7 +188,6 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
     NSImage *zombieStep;
     NSImage *zombieHit;
     NSImage *bulletSprite;
-    NSImage *impactSprite;
     NSImage *flameFrames[3];
     CFTimeInterval lastTime;
 }
@@ -82,15 +198,18 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
     if ((self = [super initWithFrame:frame])) {
         // Ресурсы загружаются один раз; путь не зависит от текущей директории.
         [self setBoundsSize:NSMakeSize(800, 600)]; // Логические координаты независимо от размера окна.
-        roadSprite = loadSprite(@"road.png");
+        road.load(loadSprite(@"road.png"));
+        vehicleConfiguration = -1;
         menuBackground = loadSprite(@"menu_background.png");
         zombieFast = loadSprite(@"zombie_fast.png");
         zombieArmored = loadSprite(@"zombie_armored.png");
         zombieBoss = loadSprite(@"zombie_boss.png");
-        bossFrames[0] = zombieBoss;
-        bossFrames[1] = loadSprite(@"zombie_boss_02.png");
-        bossFrames[2] = loadSprite(@"zombie_boss_03.png");
-        bossFrames[3] = loadSprite(@"zombie_boss_04.png");
+        fastRun.load(assetURL(@"fast_zombie/run.mesh").fileSystemRepresentation);
+        fastHit.load(assetURL(@"fast_zombie/hit.mesh").fileSystemRepresentation);
+        if (!bossModel.load(assetURL(@"boss_3d/boss.mesh").fileSystemRepresentation))
+            NSLog(@"Не удалось загрузить 3D-модель босса");
+        fastBody = makeBodyImage(fastHit);
+        bossBody = makeBodyImage(bossModel);
         laserSprite = loadSprite(@"laser_beam.png");
         carSprite = loadSprite(@"car.png");
         muzzleFlash = loadSprite(@"muzzle_flash.png");
@@ -98,12 +217,20 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         zombieStep = loadSprite(@"zombie_step.png");
         zombieHit = loadSprite(@"zombie_hit.png");
         bulletSprite = loadSprite(@"bullet.png");
-        impactSprite = loadSprite(@"impact.png");
         flameFrames[0] = loadSprite(@"flame_01.png");
         flameFrames[1] = loadSprite(@"flame_02.png");
         flameFrames[2] = loadSprite(@"flame_03.png");
         audio = [GameAudio new];
         mainMenu = YES;
+        NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:skillsKey];
+        if (saved.count == 10) {
+            for (int i=0; i<10 && game.machineSkillUnlocked(i); ++i) {
+                if (![saved[i] isKindOfClass:NSNumber.class]) break;
+                int level = std::clamp([saved[i] intValue], 0, Game::machineSkillMax(i));
+                game.machineSkills[i] = level;
+                game.skillPoints -= level;
+            }
+        }
         bestScore = [[NSUserDefaults standardUserDefaults] integerForKey:@"ZombieHighwayBestScore"];
         bluePaint = bestScore >= 15 && [[NSUserDefaults standardUserDefaults] boolForKey:@"ZombieHighwayBluePaint"];
         lastTime = CACurrentMediaTime();
@@ -120,8 +247,13 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         bestScore = game.score;
         [[NSUserDefaults standardUserDefaults] setInteger:bestScore forKey:@"ZombieHighwayBestScore"];
     }
+    bool twinVolley = heardShots < game.shotsFired && game.weapon == Weapon::Double;
     while (heardShots < game.shotsFired) { [audio playShot:(int)game.weapon]; ++heardShots; }
-    while (heardHits < game.hits) { [audio playHit]; ++heardHits; }
+    if (twinVolley && heardHits < game.hits) {
+        [audio playHitAtVolume:.19f];
+        heardHits = game.hits;
+    }
+    while (heardHits < game.hits) { [audio playHitAtVolume:.5f]; ++heardHits; }
     while (heardCrashes < game.crashes) { [audio playCrash]; ++heardCrashes; }
     // Статичное меню и пауза не требуют перерисовки 60 раз в секунду.
     if (active) [self setNeedsDisplay:YES];
@@ -131,6 +263,11 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
     mainMenu = NO; preparingSkills = NO; game.upgradeMenu = false;
     game.skillsLocked = true; game.left = game.right = game.firing = false;
     [self setNeedsDisplay:YES];
+}
+- (void)saveSkills {
+    NSMutableArray *levels = [NSMutableArray arrayWithCapacity:10];
+    for (int level : game.machineSkills) [levels addObject:@(level)];
+    [[NSUserDefaults standardUserDefaults] setObject:levels forKey:skillsKey];
 }
 - (void)openSkills {
     mainMenu = NO; preparingSkills = YES; game.upgradeMenu = true; workshopTab = 3;
@@ -171,7 +308,18 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
     }
     if (preparingSkills) {
         if (NSPointInRect(point, NSMakeRect(410, 40, 270, 42))) { [self backToMainMenu]; return; }
-        for (int i=0; i<10; ++i) if (NSPointInRect(point, skillRect(i))) { game.upgradeMachineSkill(i); [self setNeedsDisplay:YES]; return; }
+        if (NSPointInRect(point,resetSkillsRect())) {
+            for (int &level : game.machineSkills) level = 0;
+            game.skillPoints = Game::initialSkillPoints;
+            [self saveSkills];
+            [self setNeedsDisplay:YES];
+            return;
+        }
+        for (int i=0; i<10; ++i) if (NSPointInRect(point, skillRect(i))) {
+            if (game.upgradeMachineSkill(i)) [self saveSkills];
+            [self setNeedsDisplay:YES];
+            return;
+        }
         return;
     }
     if (!game.upgradeMenu) return;
@@ -201,68 +349,100 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
     CGContextSaveGState(c);
     CGContextScaleCTM(c, self.bounds.size.width / 800.0, self.bounds.size.height / 600.0);
     if (game.shakeTime > 0 && !mainMenu && !game.upgradeMenu) CGContextTranslateCTM(c, 3 * std::sin(game.animationTime*85), 2 * std::cos(game.animationTime*63));
-    if (roadSprite) {
-        // Отражаем каждый второй участок: одинаковые края примыкают друг к другу.
-        // Это убирает ступеньку обочины и жёлтой разметки между разными PNG.
-        const CGFloat tileHeight = 1200;
-        CGFloat offset = std::fmod(game.distance, tileHeight);
-        int section = (int)(game.distance / tileHeight);
-        for (int tile = 0; tile < 2; ++tile) {
-            CGFloat y = tile * tileHeight - offset;
-            CGContextSaveGState(c);
-            if (roadTileFlipped(section + tile)) {
-                CGContextTranslateCTM(c, 0, 2 * y + tileHeight);
-                CGContextScaleCTM(c, 1, -1);
-            }
-            [roadSprite drawInRect:NSMakeRect(0, y, 800, tileHeight)
-                          fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
-            CGContextRestoreGState(c);
+    ChaseCamera camera{game.carX};
+    rect(c,0,0,800,600,.42,.41,.36);
+    static NSColor *fogColor = [NSColor colorWithCalibratedRed:.61 green:.65 blue:.65 alpha:1];
+    static NSColor *horizonColor = [NSColor colorWithCalibratedRed:.65 green:.69 blue:.69 alpha:1];
+    static NSGradient *sky = [[NSGradient alloc] initWithStartingColor:horizonColor
+        endingColor:[NSColor colorWithCalibratedRed:.37 green:.46 blue:.51 alpha:1]];
+    [sky drawInRect:NSMakeRect(0,ChaseCamera::horizon-2,800,600-ChaseCamera::horizon+2) angle:90];
+    road.draw(c,camera,game.distance);
+    for (const auto &stain : game.bloodStains)
+        drawBloodStain(c,camera,stain,game.distance,game.animationTime);
+    for (const auto &body : game.fallenZombies) {
+        float depth = body.roadY - game.distance;
+        if (depth >= RoadDepth::fogOpaque) continue;
+        ProjectObject projected(c,camera,body.x,depth);
+        const float scale = body.type == ZombieType::Boss ? 4.5f :
+                            body.type == ZombieType::Fast ? .85f :
+                            body.type == ZombieType::Armored ? 1.25f : 1.f;
+        NSImage *upright = body.type == ZombieType::Fast ? zombieFast :
+                           body.type == ZombieType::Boss ? zombieBoss :
+                           body.type == ZombieType::Armored ? zombieArmored : zombieSprite;
+        NSImage *prone = body.type == ZombieType::Fast ? fastBody :
+                         body.type == ZombieType::Boss ? bossBody : nil;
+        float progress = std::clamp((game.animationTime-body.fallenAt)/.26f,0.f,1.f);
+        float fall = progress*progress;
+        CGContextSaveGState(c);
+        CGContextTranslateCTM(c,body.x,depth-10*scale*fall);
+        CGContextScaleCTM(c,scale,scale);
+        CGContextSetRGBFillColor(c,.035,.025,.02,.28f*fall);
+        CGContextFillEllipseInRect(c,CGRectMake(-17,-9,34,19));
+        CGContextRotateCTM(c,body.side*.93f*fall);
+        if (prone && fall > 0) {
+            [prone drawInRect:NSMakeRect(-29,-28,58,58) fromRect:NSZeroRect
+                     operation:NSCompositingOperationSourceOver fraction:fall*.89f];
         }
-    } else {
-        // Играть можно и без файла с картой.
-        rect(c, 0, 0, 800, 600, .20, .33, .18);
-        rect(c, 180, 0, 440, 600, .18, .19, .20);
+        if (!prone || fall < 1) {
+            float height = 58 - 30*fall;
+            [upright drawInRect:NSMakeRect(-23,-height/2,46,height) fromRect:NSZeroRect
+                       operation:NSCompositingOperationSourceOver fraction:prone ? 1-fall : 1-.17f*fall];
+        }
+        CGContextRestoreGState(c);
     }
-    // Декорации за пределами проезжей части не мешают управлению.
-    for (int i=-1; i<4; ++i) {
-        CGFloat y = i*250 - std::fmod(game.distance, 250.f);
-        rect(c, 42, y+50, 38, 68, .20, .18, .17);
-        rect(c, 48, y+72, 26, 16, .27, .32, .30);
-        rect(c, 715, y+120, 43, 56, .22, .19, .16);
-        rect(c, 722, y+140, 28, 13, .28, .30, .27);
-        circle(c, 115, y+190, 6, .35, .29, .19);
-        circle(c, 680, y+40, 9, .35, .29, .19);
-    }
+    for (const auto &casing : game.casings)
+        drawCasing(c,casing,camera,game.distance,game.animationTime,false);
     // Препятствия и предметы отличаются формой и цветом.
     for (const auto &o : game.obstacles) {
+        ProjectObject projected(c,camera,o.x,o.y);
         rect(c, o.x-27, o.y-19, 54, 38, .22, .18, .15);
         rect(c, o.x-24, o.y-5, 48, 10, .85, .53, .12);
         rect(c, o.x-17, o.y-19, 5, 38, .72, .70, .62);
         rect(c, o.x+12, o.y-19, 5, 38, .72, .70, .62);
     }
     for (const auto &item : game.pickups) {
+        ProjectObject projected(c,camera,item.x,item.y);
         if (item.type == PickupType::Repair) rect(c, item.x-15, item.y-15, 30, 30, .18, .65, .3);
         else if (item.type == PickupType::RapidFire) rect(c, item.x-15, item.y-15, 30, 30, .15, .48, .8);
         else rect(c, item.x-15, item.y-15, 30, 30, .85, .65, .12);
         rect(c, item.x-3, item.y-10, 6, 20, .95, .95, .9);
         rect(c, item.x-10, item.y-3, 20, 6, .95, .95, .9);
     }
-    for (const auto &z : game.zombies) {
-        // Небольшое покачивание создаёт ощущение шага; разные позиции не синхронизированы.
-        CGFloat scale = z.type == ZombieType::Boss ? 1.8 : (z.type == ZombieType::Armored ? 1.25 : (z.type == ZombieType::Fast ? .85 : 1));
-        CGFloat sway = std::sin(game.animationTime * 9 + z.x * .05) * 0.08;
+    std::vector<const Zombie *> visible;
+    for (const auto &z : game.zombies)
+        if (z.y < RoadDepth::fogOpaque) visible.push_back(&z);
+    std::stable_sort(visible.begin(),visible.end(),[](auto a, auto b){ return a->y > b->y; });
+    for (const Zombie *enemy : visible) {
+        const auto &z = *enemy;
+        ProjectObject projected(c,camera,z.x,z.y);
+        CGFloat scale = z.type == ZombieType::Boss ? 4.5 : (z.type == ZombieType::Armored ? 1.25 : (z.type == ZombieType::Fast ? .85 : 1));
         CGContextSaveGState(c);
         CGContextTranslateCTM(c, z.x, z.y);
-        CGContextRotateCTM(c, sway);
         CGContextScaleCTM(c, scale, scale);
         // При попадании временно показываем позу реакции, затем возвращаем цикл ходьбы.
         bool secondStep = std::sin(game.animationTime * 8 + z.x * .05) > 0;
-        // У босса отдельный цикл ходьбы; при отсутствии кадра используем исходный.
-        int bossFrame = ((int)(game.animationTime * 6)) % 4;
-        NSImage *bossPose = bossFrames[bossFrame] ? bossFrames[bossFrame] : zombieBoss;
-        NSImage *variant = z.type == ZombieType::Fast ? zombieFast : z.type == ZombieType::Armored ? zombieArmored : z.type == ZombieType::Boss ? bossPose : nil;
+        NSImage *variant = z.type == ZombieType::Fast ? zombieFast : z.type == ZombieType::Armored ? zombieArmored : z.type == ZombieType::Boss ? zombieBoss : nil;
         NSImage *pose = variant ? variant : (z.hitTime > 0 && zombieHit ? zombieHit : (secondStep && zombieStep ? zombieStep : zombieSprite));
-        if (pose) [pose drawInRect:NSMakeRect(-23, -27, 46, 58) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+        const unsigned char *modelPixels = nullptr;
+        int meshResolution = AnimatedMesh::size;
+        if (z.type == ZombieType::Fast) {
+            meshResolution = 96;
+            float heading = std::atan2(z.velocityX,z.speed);
+            if (z.hitTime > .125f) modelPixels = fastHit.render(0,heading,meshResolution);
+            if (!modelPixels) {
+                double phase = z.runCycle + (z.id % 17) / 17.;
+                modelPixels = fastRun.render(phase*2,heading,meshResolution);
+            }
+        }
+        if (z.type == ZombieType::Boss) {
+            float heading = std::clamp((game.carX - z.x) / 270.f, -.55f, .55f);
+            modelPixels = bossModel.render(game.animationTime, heading);
+        }
+        if (modelPixels) {
+            CGImageRef image = createMeshImage(modelPixels, meshResolution);
+            CGContextDrawImage(c, CGRectMake(-29,-27,58,58), image);
+            CGImageRelease(image);
+        } else if (pose) [pose drawInRect:NSMakeRect(-23, -27, 46, 58) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
         else circle(c, 0, 0, 13, .5, .7, .3);
         CGContextRestoreGState(c);
         if (z.burnTime > 0 && flameFrames[0]) {
@@ -281,6 +461,8 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         else if (z.type == ZombieType::Boss) circle(c, z.x, barY+9, 6, 1, .18, .1);
     }
     for (const auto &bullet : game.bullets) {
+        ProjectObject projected(c,camera,bullet.x,bullet.y);
+        CGContextTranslateCTM(c,0,30*std::clamp((285.f-bullet.y)/130.f,0.f,1.f));
         CGFloat pulse = 1.0 + .12 * std::sin(game.animationTime * 28);
         if (bullet.weapon == Weapon::Laser) rect(c, bullet.x-2, bullet.y-15, 4, 30, .25, .9, 1);
         else if (bullet.weapon == Weapon::Flamethrower) {
@@ -300,39 +482,75 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         // Один нарисованный спрайт пульсирует и растягивается до края экрана.
         CGFloat width = 95 + 15 * std::sin(game.animationTime * 30);
         CGFloat opacity = std::min(1.f, game.laserBeamTime * 12.f);
-        [laserSprite drawInRect:NSMakeRect(game.laserBeamX-width/2, 132, width, 468)
+        float nearX=camera.x(game.laserBeamX,100), nearY=camera.screenY(100)+90;
+        float farX=camera.x(game.laserBeamX,RoadDepth::shotLimit), farY=camera.screenY(RoadDepth::shotLimit);
+        CGContextSaveGState(c);
+        CGContextTranslateCTM(c,nearX,nearY);
+        CGContextRotateCTM(c,-std::atan2(farX-nearX,farY-nearY));
+        [laserSprite drawInRect:NSMakeRect(-width/2,0,width,std::hypot(farX-nearX,farY-nearY))
                       fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:opacity];
+        CGContextRestoreGState(c);
     }
     for (const auto &hit : game.impacts) {
-        // Эффект живёт независимо от зомби, в том числе после смертельного попадания.
-        CGFloat progress = 1.0 - hit.time / .32;
-        CGFloat size = 74 + progress * 60;
-        if (impactSprite) [impactSprite drawInRect:NSMakeRect(hit.x-size/2, hit.y-size/2, size, size) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0-progress];
+        ProjectObject projected(c,camera,hit.x,hit.y);
+        drawBloodImpact(c,hit);
     }
-    float x = game.carX;
-    CGFloat recoil = game.recoilTime > 0 ? 3 : 0;
-    if (carSprite) {
-        [carSprite drawInRect:NSMakeRect(x-38, 61-recoil, 76, 96)
-                     fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
-    } else {
-        // Запасной рисунок, если файл спрайта отсутствует.
-        rect(c, x-30, 65, 60, 80, .68, .10, .09);
-        rect(c, x-3, 136, 6, 20, .45, .47, .48);
+    int configuration = int(game.weapon) + (bluePaint ? 6 : 0);
+    if (configuration != vehicleConfiguration) {
+        NSArray *names = @[@"machine_gun",@"twin",@"scatter",@"flame",@"rocket",@"laser"];
+        NSString *module = [NSString stringWithFormat:@"vehicle/%@.mesh", names[int(game.weapon)]];
+        NSArray *socket = [NSDictionary dictionaryWithContentsOfURL:assetURL(@"vehicle/mount.plist")][@"offset"];
+        AnimatedMesh body, attachment;
+        if (body.load(assetURL(bluePaint ? @"vehicle/car_blue.mesh" : @"vehicle/car.mesh").fileSystemRepresentation)) {
+            if (socket.count == 3 && attachment.load(assetURL(module).fileSystemRepresentation))
+                body.attachStatic(attachment,{[socket[0] floatValue],[socket[1] floatValue],[socket[2] floatValue]});
+        }
+        // Фиксированный вид сзади позволяет сгладить силуэт один раз при смене комплектации.
+        constexpr int side = 1536;
+        vehicleImage = nil;
+        if (const auto *pixels = body.render(0, 0, side)) {
+            CGImageRef image = createMeshImage(pixels, side);
+            vehicleImage = [[NSImage alloc] initWithCGImage:image size:NSMakeSize(290,290)];
+            CGImageRelease(image);
+        }
+        vehicleConfiguration = configuration;
     }
-    if (bluePaint) {
-        CGContextSetRGBFillColor(c, .18, .72, .9, .8);
-        CGContextFillRect(c, CGRectMake(x-18, 68-recoil, 5, 65));
-        CGContextFillRect(c, CGRectMake(x+13, 68-recoil, 5, 65));
+    float x = camera.x(game.carX,100);
+    float y = camera.screenY(100) - (game.recoilTime > 0 ? 2 : 0);
+    CGContextSetRGBFillColor(c,0,0,0,.28);
+    CGContextFillEllipseInRect(c,CGRectMake(x-64,y-64,128,75));
+    if (vehicleImage) {
+        CGContextSetInterpolationQuality(c,kCGInterpolationHigh);
+        [vehicleImage drawInRect:NSMakeRect(x-145,y-145,290,290) fromRect:NSZeroRect
+                       operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES
+                           hints:@{NSImageHintInterpolation:@(NSImageInterpolationHigh)}];
     }
-    if (muzzleFlash && game.flashTime > 0) {
+    else [carSprite drawInRect:NSMakeRect(x-38,y-48,76,96)];
+    for (const auto &casing : game.casings)
+        drawCasing(c,casing,camera,game.distance,game.animationTime,true);
+    for (const auto &trace : game.tracers)
+        drawTracer(c,trace,camera,game.recoilTime > 0 ? 2 : 0);
+    if (muzzleFlash && game.flashTime > 0 && game.weapon != Weapon::Double) {
         // Три последовательные фазы одной нарисованной вспышки: рост, пик и затухание.
         CGFloat width, height, opacity;
         if (game.flashTime > 0.08f) { width = 25; height = 31; opacity = 0.85; }
         else if (game.flashTime > 0.04f) { width = 35; height = 43; opacity = 1.0; }
         else { width = 23; height = 32; opacity = 0.55; }
-        [muzzleFlash drawInRect:NSMakeRect(x-width/2, 118, width, height)
+        [muzzleFlash drawInRect:NSMakeRect(x-width/2, y+91, width, height)
                       fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:opacity];
     }
+    // Один слой дымки закрывает сразу дорогу, силуэты, попадания и трассы.
+    const float fogBottom = camera.screenY(RoadDepth::fogStart);
+    const float fogHeight = ChaseCamera::horizon - fogBottom;
+    const CGFloat opacityStop = (camera.screenY(RoadDepth::fogOpaque) - fogBottom) / fogHeight;
+    static NSGradient *fog = [[NSGradient alloc] initWithColorsAndLocations:
+        [fogColor colorWithAlphaComponent:0], 0.,
+        [fogColor colorWithAlphaComponent:.15], .22 * opacityStop,
+        [fogColor colorWithAlphaComponent:.56], .52 * opacityStop,
+        [fogColor colorWithAlphaComponent:.90], .80 * opacityStop,
+        fogColor, opacityStop, horizonColor, 1., nil];
+    [fog drawInRect:NSMakeRect(0,fogBottom,800,fogHeight) angle:90];
+
     if (game.carDamageFlash > 0) {
         CGContextSetRGBFillColor(c, 1, .05, .02, game.carDamageFlash * .65);
         CGContextFillRect(c, CGRectMake(0, 0, 800, 600));
@@ -341,8 +559,14 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
     NSDictionary *damageStyle = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:12], NSForegroundColorAttributeName:NSColor.whiteColor};
     NSDictionary *critStyle = @{NSFontAttributeName:[NSFont boldSystemFontOfSize:21], NSForegroundColorAttributeName:[NSColor colorWithCalibratedRed:1 green:.72 blue:.2 alpha:1]};
     for (const auto &d : game.damageTexts) {
+        float visibility = std::clamp((RoadDepth::fogOpaque - d.y) /
+            (RoadDepth::fogOpaque - RoadDepth::fogStart), 0.f, 1.f);
+        if (visibility <= 0) continue;
+        CGContextSaveGState(c);
+        CGContextSetAlpha(c,visibility);
         NSString *label = d.critical ? [NSString stringWithFormat:@"КРИТ -%d", d.amount] : [NSString stringWithFormat:@"-%d", d.amount];
-        [label drawAtPoint:NSMakePoint(d.x+12, d.y+28+(1-d.time/.8)*28) withAttributes:d.critical ? critStyle : damageStyle];
+        [label drawAtPoint:NSMakePoint(camera.x(d.x,d.y)+12, camera.screenY(d.y)+28+(1-d.time/.8)*28) withAttributes:d.critical ? critStyle : damageStyle];
+        CGContextRestoreGState(c);
     }
     NSDictionary *style = @{NSFontAttributeName: [NSFont boldSystemFontOfSize:20], NSForegroundColorAttributeName: NSColor.whiteColor};
     [[NSString stringWithFormat:@"Зомби: %d", game.score] drawAtPoint:NSMakePoint(20, self.bounds.size.height-42) withAttributes:style];
@@ -395,14 +619,14 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
         }
         NSString *(^price)(int, BOOL) = ^NSString *(int value, BOOL maxed) { return maxed ? @"УЛУЧШЕНО ДО МАКСИМУМА" : [NSString stringWithFormat:@"ЦЕНА: %d монет", value]; };
         if (workshopTab == 0) {
-            drawCard(0, @"scope", @"Урон", [NSString stringWithFormat:@"Уровень %d / 5 · %d урона", game.damageLevel, game.bulletDamage()], price(game.damageCost(), game.damageLevel==Game::maxLevel), game.coins>=game.damageCost() && game.damageLevel<Game::maxLevel);
-            drawCard(1, @"arrow.up.forward", @"Скорость пули", [NSString stringWithFormat:@"Уровень %d / 5 · %.0f ед./с", game.speedLevel, game.bulletSpeed()], price(game.speedCost(), game.speedLevel==Game::maxLevel), game.coins>=game.speedCost() && game.speedLevel<Game::maxLevel);
+            drawCard(0, @"scope", @"Урон", [NSString stringWithFormat:@"Уровень %d / 5 · %d урона", game.damageLevel, game.weapon == Weapon::Double ? game.twinDamage() : game.bulletDamage()], price(game.damageCost(), game.damageLevel==Game::maxLevel), game.coins>=game.damageCost() && game.damageLevel<Game::maxLevel);
+            drawCard(1, @"arrow.up.forward", @"Скорость пули", (game.weapon == Weapon::Double ? @"Для оружия с летящими снарядами" : [NSString stringWithFormat:@"Уровень %d / 5 · %.0f ед./с", game.speedLevel, game.bulletSpeed()]), price(game.speedCost(), game.speedLevel==Game::maxLevel), game.coins>=game.speedCost() && game.speedLevel<Game::maxLevel);
             drawCard(2, @"bolt.fill", @"Скорострельность", [NSString stringWithFormat:@"Уровень %d / 5", game.fireRateLevel], price(game.fireRateCost(), game.fireRateLevel==Game::maxLevel), game.coins>=game.fireRateCost() && game.fireRateLevel<Game::maxLevel);
             drawCard(3, @"wrench.and.screwdriver.fill", @"Ремонт", [NSString stringWithFormat:@"+1 прочность · %d / %d", game.carHP, game.maxCarHP()], game.carHP==game.maxCarHP() ? @"МАШИНА ИСПРАВНА" : price(Game::repairCost, NO), game.carHP<game.maxCarHP() && game.coins>=Game::repairCost);
             drawCard(4, @"shield.fill", @"Защита", [NSString stringWithFormat:@"Уровень %d / 5 · +2 прочности", game.armorLevel], price(game.armorCost(), game.armorLevel==Game::maxLevel), game.coins>=game.armorCost() && game.armorLevel<Game::maxLevel);
         } else if (workshopTab == 1) {
             NSArray *names = @[@"Пулемёт", @"Двойная пушка", @"Дробовик", @"Огнемёт", @"Ракетница", @"Лазер"];
-            NSArray *details = @[@"Одна пуля", @"Две пули", @"Пять снарядов веером, близко", @"Поджигает на близкой дистанции", @"Медленный взрыв по площади", @"Уничтожает с попадания · перегрев"];
+            NSArray *details = @[@"Одна пуля", @"Две мгновенные трассы · редкий залп", @"Пять снарядов веером, близко", @"Поджигает на близкой дистанции", @"Медленный взрыв по площади", @"Уничтожает с попадания · перегрев"];
             NSArray *icons = @[@"scope", @"bolt.horizontal.circle.fill", @"sparkles", @"flame.fill", @"burst.fill", @"arrow.up"];
             for (int i=0; i<6; ++i) {
                 NSString *status = game.weapon == (Weapon)i ? @"ВЫБРАНО" : game.ownedWeapons[i] ? @"ВЫБРАТЬ" : price(Game::weaponCost((Weapon)i), NO);
@@ -421,9 +645,12 @@ static void drawSkill(int index, NSString *iconName, NSString *name, NSString *d
             NSArray *desc = @[@"+10% шанса критического удара", @"+1× к множителю критического урона", @"После попадания ищет следующую цель впереди", @"+1 урона пулемёта за уровень", @"+20% к скорострельности за уровень", @"+25% скорости пуль за уровень", @"Пуля проходит через одного зомби", @"Поджигает на 2–4 секунды", @"Замедляет на 2–4 секунды", @"+1 монета за убийство за уровень"];
             NSArray *icons = @[@"scope", @"burst.fill", @"arrow.triangle.turn.up.right.diamond.fill", @"arrow.up.circle.fill", @"bolt.fill", @"hare.fill", @"arrow.up.to.line", @"flame.fill", @"snowflake", @"dollarsign.circle.fill"];
             for (int i=0; i<10; ++i) drawSkill(i, icons[i], names[i], desc[i], game.machineSkills[i], Game::machineSkillMax(i), game.skillPoints, game.machineSkillUnlocked(i));
-            [[NSString stringWithFormat:@"ОЧКИ: %d · НАВЫКИ ОТКРЫВАЮТСЯ ПО ПОРЯДКУ", game.skillPoints] drawAtPoint:NSMakePoint(85, 70) withAttributes:sub];
+            [[NSString stringWithFormat:@"ОЧКИ: %d · НАВЫКИ ОТКРЫВАЮТСЯ ПО ПОРЯДКУ", game.skillPoints] drawAtPoint:NSMakePoint(85, 90) withAttributes:sub];
         }
         if (preparingSkills) {
+            [[NSColor colorWithCalibratedRed:.32 green:.16 blue:.13 alpha:1] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:resetSkillsRect() xRadius:8 yRadius:8] fill];
+            [@"СБРОСИТЬ НАВЫКИ" drawAtPoint:NSMakePoint(107,51) withAttributes:sub];
             [[NSColor colorWithCalibratedRed:.18 green:.23 blue:.25 alpha:1] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(410, 40, 270, 42) xRadius:8 yRadius:8] fill];
             [@"НАЗАД В ГЛАВНОЕ МЕНЮ" drawAtPoint:NSMakePoint(430, 54) withAttributes:sub];

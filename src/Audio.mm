@@ -31,7 +31,7 @@
     if ((self = [super init])) {
         _music = [self player:@"music.wav" volume:.25];
         _music.numberOfLoops = -1;
-        _weapons = @[[self pool:@"shot.wav" volume:.45], [self pool:@"double.wav" volume:.45], [self pool:@"shotgun.wav" volume:.5], [self pool:@"flamethrower.wav" volume:.4], [self pool:@"rocket.wav" volume:.5], [self pool:@"laser.wav" volume:.4]];
+        _weapons = @[[self pool:@"shot.wav" volume:.45], [self pool:@"double.wav" volume:.70], [self pool:@"shotgun.wav" volume:.5], [self pool:@"flamethrower.wav" volume:.4], [self pool:@"rocket.wav" volume:.5], [self pool:@"laser.wav" volume:.4]];
         _hits = [self pool:@"hit.wav" volume:.5];
         _crashes = [self pool:@"crash.wav" volume:.6];
         _muted = [[NSUserDefaults standardUserDefaults] boolForKey:@"ZombieHighwayMuted"];
@@ -45,7 +45,16 @@
     for (AVAudioPlayer *player in players) if (!player.playing) { player.currentTime = 0; [player play]; return; }
 }
 - (void)playShot:(int)weapon { if (weapon >= 0 && weapon < (int)self.weapons.count) [self playFrom:self.weapons[weapon]]; }
-- (void)playHit { [self playFrom:self.hits]; }
+- (void)playHitAtVolume:(float)volume {
+    if (self.muted) return;
+    for (AVAudioPlayer *player in self.hits) {
+        if (player.playing) continue;
+        player.volume = volume;
+        player.currentTime = 0;
+        [player play];
+        return;
+    }
+}
 - (void)playCrash { [self playFrom:self.crashes]; }
 - (void)toggleMute {
     self.muted = !self.muted;

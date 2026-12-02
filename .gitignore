@@ -2,3 +2,9 @@ build/
 .DS_Store
 
 /Zombie Highway.app/
+
+/Blender.app/
+
+# Временные файлы Blender и Python
+*.blend1
+__pycache__/

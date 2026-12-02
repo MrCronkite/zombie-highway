@@ -20,15 +20,17 @@ struct Game {
     static int machineSkillMax(int index);
     bool machineSkillUnlocked(int index) const;
     bool upgradeMachineSkill(int index);
-    Weapon weapon = Weapon::Basic;
+    Weapon weapon = Weapon::Double;
     Ammo ammo = Ammo::Normal;
-    bool ownedWeapons[6] = {true, false, false, false, false, false};
+    bool ownedWeapons[6] = {true, true, false, false, false, false};
     bool ownedAmmo[4] = {true, false, false, false};
     static int weaponCost(Weapon w);
     static int ammoCost(Ammo a);
     unsigned long long nextZombieId = 1;
     bool upgradeMenu = false;
-    int wave = 1, remainingToSpawn = 8;
+    static constexpr int firstWaveZombies = 16;
+    static constexpr float spawnInterval = .25f;
+    int wave = 1, remainingToSpawn = firstWaveZombies;
     float obstacleTimer = 8, pickupTimer = 11, rapidFireTime = 0, laserHeat = 0, laserLock = 0, laserBeamTime = 0, laserBeamX = 400;
     float waveNotice = 3, carDamageFlash = 0, bossWarning = 0, bossWinNotice = 0, shakeTime = 0, recoilTime = 0, hitStop = 0;
     int earnedCoins = 0, lastWaveKills = 0, waveStartScore = 0;
@@ -47,6 +49,8 @@ struct Game {
     int fireRateCost() const;
     float shotInterval() const;
     int bulletDamage() const;
+    int twinDamage() const;
+    int normalZombieHP() const;
     float bulletSpeed() const;
 
     // Покупка сначала проверяет все условия, затем меняет баланс и уровень.
@@ -63,8 +67,12 @@ struct Game {
     unsigned shotsFired = 0, hits = 0, crashes = 0;
     bool left = false, right = false, firing = false;
     std::vector<Zombie> zombies;
+    std::vector<FallenZombie> fallenZombies;
     std::vector<Bullet> bullets;
+    std::vector<Tracer> tracers;
+    std::vector<Casing> casings;
     std::vector<Impact> impacts;
+    std::vector<BloodStain> bloodStains;
     std::vector<DamageText> damageTexts;
     std::vector<Obstacle> obstacles;
     std::vector<Pickup> pickups;
@@ -79,5 +87,10 @@ struct Game {
     Zombie createZombie(bool boss = false);
 
     void update(float dt);
+
+private:
+    void shootTwin();
+    void leaveBody(const Zombie &z);
+    void recordImpact(float x, float y, bool fatal, bool boss);
 };
 

@@ -2,7 +2,7 @@
 
 @interface GameAudio : NSObject
 - (void)playShot:(int)weapon;
-- (void)playHit;
+- (void)playHitAtVolume:(float)volume;
 - (void)playCrash;
 - (void)toggleMute;
 @end

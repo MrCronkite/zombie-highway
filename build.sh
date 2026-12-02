@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
-clang++ -std=c++17 -fobjc-arc -framework Cocoa -framework QuartzCore -framework AVFoundation -framework ImageIO src/main.mm src/Game.cpp src/GameCombat.cpp src/GameWorld.cpp src/GameView.mm src/SpriteLoader.mm src/Audio.mm -o build/ZombieHighway
+clang++ -O2 -std=c++17 -fobjc-arc -framework Cocoa -framework QuartzCore -framework AVFoundation -framework ImageIO src/main.mm src/Game.cpp src/GameCombat.cpp src/GameWorld.cpp src/AnimatedMesh.cpp src/BloodImpact.cpp src/CasingVFX.cpp src/ChaseRoad.mm src/GameView.mm src/SpriteLoader.mm src/Audio.mm -o build/ZombieHighway
 
 # Из одного рисунка формируем стандартный набор размеров иконки macOS.
 iconset="build/AppIcon.iconset"
@@ -20,5 +20,5 @@ mkdir -p "$app/MacOS" "$app/Resources/assets"
 cp packaging/Info.plist "$app/Info.plist"
 cp build/ZombieHighway "$app/MacOS/ZombieHighway"
 cp build/AppIcon.icns "$app/Resources/AppIcon.icns"
-ditto assets "$app/Resources/assets"
+rsync -a --delete assets/ "$app/Resources/assets/"
 printf 'Готово! Откройте двойным нажатием: Zombie Highway.app\n'

@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 
 // Общие типы игрового мира не зависят от Cocoa.
 enum class Weapon { Basic, Double, Shotgun, Flamethrower, Rocket, Laser };
@@ -15,9 +16,38 @@ struct Zombie {
     float burnTime = 0, burnTick = 0, slowTime = 0;
     int bossPhase = 3;
     float phaseShield = 0, attackCooldown = 1;
+    float runCycle = 0;
+};
+struct FallenZombie {
+    ZombieType type;
+    float x, roadY, fallenAt, side;
 };
 struct Bullet { float x, y; float speed = 520; bool piercing = false; unsigned long long firstHit = 0; float vx = 0, life = 2; Weapon weapon = Weapon::Basic; Ammo ammo = Ammo::Normal; float previousY = 0; };
-struct Impact { float x, y, time; };
+struct Tracer {
+    static constexpr float duration = .14f;
+    float carX, laneOffset, endY;
+    bool hit;
+    float time = duration;
+};
+struct Casing {
+    static constexpr float flight = .31f;
+    static constexpr float bounce = .16f;
+    static constexpr float forwardSpeed = 155.f;
+    float x, roadY, emittedAt, side;
+
+    float groundY(float age, float distance) const {
+        return roadY + forwardSpeed * std::clamp(age,0.f,flight) - distance;
+    }
+};
+struct Impact {
+    static constexpr float duration = .44f;
+    float x, y;
+    bool fatal, boss;
+    float time = duration;
+};
+struct BloodStain {
+    float x, roadY, createdAt, size;
+};
 struct DamageText { float x, y, time; int amount; bool critical = false; };
 struct Obstacle { float x, y; };
 enum class PickupType { Repair, RapidFire, Coins };

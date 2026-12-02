@@ -13,6 +13,7 @@ static void testBossPhasesAndReward() {
         g.shoot();
         if (phase > 1) {
             assert(g.zombies.size() == 1 && g.zombies[0].bossPhase == phase-1);
+            assert(g.fallenZombies.empty());
             assert(g.zombies[0].hp == g.zombies[0].maxHP);
             g.cooldown = 0; g.shoot(); // Щит не позволяет снять несколько фаз сразу.
             assert(g.zombies[0].bossPhase == phase-1);
@@ -21,17 +22,21 @@ static void testBossPhasesAndReward() {
     }
     assert(g.zombies.empty() && g.bossWins == 1 && g.score == 1);
     assert(g.coins == 10 && g.earnedCoins == 10);
+    assert(g.fallenZombies.size() == 1 && g.fallenZombies[0].type == ZombieType::Boss);
 }
 
 static void testWaveAndUnlocks() {
     Game g; g.score = 4; g.waveStartScore = 1; g.wave = 2;
     g.nextWave();
     assert(g.wave == 3 && g.lastWaveKills == 3 && g.earnedCoins == 3);
-    assert(g.bossWarning > 0 && g.remainingToSpawn == 13);
+    assert(g.bossWarning > 0 && g.remainingToSpawn == 23);
     g.upgradeMenu = true;
     assert(!g.upgradeMachineSkill(1));
     assert(g.upgradeMachineSkill(0) && g.upgradeMachineSkill(1));
     g.skillsLocked = true; assert(!g.upgradeMachineSkill(2));
+    g.reset();
+    assert(g.machineSkills[0] == 1 && g.machineSkills[1] == 1);
+    assert(g.skillPoints == Game::initialSkillPoints - 2 && !g.skillsLocked);
 }
 
 static void testBossAttackAndReset() {
@@ -57,7 +62,49 @@ static void testOrdinaryEnemyAndBossCannotEscape() {
     assert(g.zombies.size() == 1 && g.zombies[0].y >= 175 && g.wave == 1);
 }
 
+static void testOpeningPressure() {
+    Game g;
+    assert(g.remainingToSpawn == 16);
+    for (int i=0; i<17; ++i) g.update(.05f);
+    assert(g.zombies.size() == 4 && g.remainingToSpawn == 12);
+    assert(g.zombies.front().y < g.zombies.back().y);
+    for (const auto &z : g.zombies) assert(z.speed >= 145.f);
+    assert(g.createZombie(true).speed == 115.f);
+}
+
 int main() {
+    Game loadout;
+    loadout.reset();
+    assert(loadout.weapon == Weapon::Double && loadout.ownedWeapons[1]);
+    loadout.score = 80;
+    const int normalHP = loadout.normalZombieHP();
+    const int armoredHP = 2 * normalHP;
+    loadout.zombies = {{388, 420, 0, armoredHP}, {388, 310, 0, normalHP},
+                       {412, 310, 0, normalHP - 1}};
+    loadout.shoot();
+    assert(loadout.bullets.empty() && loadout.tracers.size() == 2);
+    assert(loadout.score == 82 && loadout.zombies.size() == 1 && loadout.zombies[0].hp == armoredHP);
+    assert(loadout.casings.size() == 2 && loadout.casings[0].side == -loadout.casings[1].side);
+    assert(loadout.fallenZombies.size() == 2);
+    assert(loadout.fallenZombies[0].roadY == 310.f);
+    assert(loadout.tracers[0].endY == 310 && loadout.tracers[0].hit && loadout.tracers[1].hit);
+    assert(loadout.cooldown >= .79f);
+    loadout.shoot();
+    assert(loadout.shotsFired == 1);
+    loadout.cooldown = 0;
+    loadout.ammo = Ammo::Piercing;
+    loadout.zombies.push_back({388, 310, 0, normalHP});
+    const int damage = loadout.twinDamage();
+    loadout.shoot();
+    assert(loadout.zombies.size() == 1 && loadout.zombies[0].hp == armoredHP - damage);
+    for (int i=0; i<4; ++i) loadout.update(.05f);
+    assert(loadout.tracers.empty());
+    assert(loadout.bloodStains.size() == 4);
+    assert(loadout.bloodStains.front().roadY == 310.f && loadout.distance > 0);
+    loadout.distance = 1000.f;
+    loadout.update(.05f);
+    assert(loadout.bloodStains.empty() && loadout.casings.empty() && loadout.fallenZombies.empty());
+    testOpeningPressure();
     testBossPhasesAndReward();
     testWaveAndUnlocks();
     testBossAttackAndReset();

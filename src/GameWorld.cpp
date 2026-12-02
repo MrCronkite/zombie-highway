@@ -1,4 +1,5 @@
 #include "Game.hpp"
+#include "RoadDepth.hpp"
 
 // Появление врагов и обновление игрового мира.
 Zombie Game::createZombie(bool boss) {
@@ -9,16 +10,16 @@ Zombie Game::createZombie(bool boss) {
         float deltaX = carX + targetOffset(random) - x;
         // Даже когда цель прямо под зомби, он идёт по диагонали.
         if (std::abs(deltaX) < 80.f) deltaX = (direction(random) ? 80.f : -80.f);
-        float vx = std::clamp(deltaX / (650.f - 105.f) * 120.f, -100.f, 100.f);
-        int base = 10 + score / 4; // Каждые четыре убийства усиливают новых врагов.
+        float vx = std::clamp(deltaX / (RoadDepth::zombieSpawn - 105.f) * 120.f, -100.f, 100.f);
+        int base = normalZombieHP(); // Каждые четыре убийства усиливают новых врагов.
         std::uniform_int_distribution<int> kind(0, 9);
         int roll = kind(random);
         ZombieType type = boss ? ZombieType::Boss : (roll < 3 ? ZombieType::Fast : (roll < 5 ? ZombieType::Armored : ZombieType::Normal));
         int health = type == ZombieType::Boss ? base * 20 : type == ZombieType::Armored ? base * 2 : type == ZombieType::Fast ? std::max(1, base - 1) : base;
-        float speed = type == ZombieType::Boss ? 65.f : type == ZombieType::Fast ? 175.f : type == ZombieType::Armored ? 80.f : 120.f;
+        float speed = type == ZombieType::Boss ? 115.f : type == ZombieType::Fast ? 335.f : type == ZombieType::Armored ? 145.f : 205.f;
         // Горизонтальная скорость сохраняет направление, но учитывает скорость врага.
         vx *= speed / 120.f;
-        return {x, 650.f, speed, health, 0.f, health, vx, type, nextZombieId++};
+        return {x, RoadDepth::zombieSpawn, speed, health, 0.f, health, vx, type, nextZombieId++};
     }
 
 void Game::update(float dt) {
@@ -27,12 +28,23 @@ void Game::update(float dt) {
         if (hitStop > 0) { hitStop = std::max(0.f, hitStop-dt); return; }
         carX = std::clamp(carX + (right - left) * 320.f * dt, 210.f, 590.f);
         distance += 240.f * dt;
+        bloodStains.erase(std::remove_if(bloodStains.begin(), bloodStains.end(), [&](const BloodStain &stain) {
+            return stain.roadY - distance < -90.f;
+        }), bloodStains.end());
         animationTime += dt;
+        fallenZombies.erase(std::remove_if(fallenZombies.begin(),fallenZombies.end(),[&](const FallenZombie &body) {
+            return body.roadY - distance < -120.f;
+        }),fallenZombies.end());
+        casings.erase(std::remove_if(casings.begin(),casings.end(),[&](const Casing &casing) {
+            return casing.groundY(animationTime-casing.emittedAt,distance) < -70.f;
+        }),casings.end());
         waveNotice = std::max(0.f, waveNotice - dt); carDamageFlash = std::max(0.f, carDamageFlash - dt);
         bossWinNotice = std::max(0.f, bossWinNotice - dt);
         bossWarning = std::max(0.f, bossWarning - dt); shakeTime = std::max(0.f, shakeTime - dt); recoilTime = std::max(0.f, recoilTime - dt);
         for (auto &d : damageTexts) d.time -= dt;
         damageTexts.erase(std::remove_if(damageTexts.begin(), damageTexts.end(), [](const DamageText &d) { return d.time <= 0; }), damageTexts.end());
+        for (auto &tracer : tracers) tracer.time -= dt;
+        tracers.erase(std::remove_if(tracers.begin(), tracers.end(), [](const Tracer &t) { return t.time <= 0; }), tracers.end());
         for (auto &impact : impacts) impact.time -= dt;
         impacts.erase(std::remove_if(impacts.begin(), impacts.end(), [](const Impact &i) { return i.time <= 0; }), impacts.end());
         spawn -= dt;
@@ -41,7 +53,7 @@ void Game::update(float dt) {
             zombies.push_back(createZombie(boss));
             if (boss) bossWarning = 2;
             --remainingToSpawn;
-            spawn = 0.45f;
+            spawn += spawnInterval;
         }
         rapidFireTime = std::max(0.f, rapidFireTime - dt);
         laserLock = std::max(0.f, laserLock - dt);
@@ -82,11 +94,13 @@ void Game::update(float dt) {
             z.attackCooldown = std::max(0.f, z.attackCooldown - dt);
             float factor = z.slowTime > 0 ? .5f : 1.f;
             z.slowTime = std::max(0.f, z.slowTime - dt);
+            if (z.type == ZombieType::Fast)
+                z.runCycle = std::fmod(z.runCycle + z.speed * factor * dt / 128.f, 1.f);
             z.y -= z.speed * factor * dt; z.x += z.velocityX * factor * dt;
             // Босс остаётся в зоне боя и периодически сближается с машиной.
             if (z.type == ZombieType::Boss) z.x = std::clamp(z.x, 210.f, 590.f);
             if (z.type == ZombieType::Boss && z.y < 175) {
-                z.y = 175; z.x += std::clamp(carX-z.x, -45.f*dt, 45.f*dt);
+                z.y = 175; z.x += std::clamp(carX-z.x, -85.f*dt, 85.f*dt);
                 if (std::abs(z.x-carX) < 45 && z.attackCooldown <= 0) {
                     --carHP; ++crashes; carDamageFlash = .35f; shakeTime = .3f; z.attackCooldown = 2;
                 }
@@ -105,11 +119,10 @@ void Game::update(float dt) {
             for (auto zombie = zombies.begin(); zombie != zombies.end();) {
                 if (zombie->phaseShield > 0) { ++zombie; continue; }
                 if (bullet->firstHit != 0 && zombie->id == bullet->firstHit) { ++zombie; continue; }
-                if (std::abs(bullet->x - zombie->x) < (zombie->type == ZombieType::Boss ? 32 : 17) &&
-                    bullet->previousY <= zombie->y + (zombie->type == ZombieType::Boss ? 42 : 27) && bullet->y >= zombie->y - (zombie->type == ZombieType::Boss ? 42 : 27)) {
+                if (std::abs(bullet->x - zombie->x) < (zombie->type == ZombieType::Boss ? 80 : 17) &&
+                    bullet->previousY <= zombie->y + (zombie->type == ZombieType::Boss ? 85 : 27) && bullet->y >= zombie->y - (zombie->type == ZombieType::Boss ? 85 : 27)) {
                     ++hits;
                     zombie->hitTime = 0.22f;
-                    impacts.push_back({zombie->x, zombie->y, 0.32f});
                     unsigned long long hitId = zombie->id;
                     if (bullet->ammo == Ammo::Fire || bullet->weapon == Weapon::Flamethrower || (bullet->weapon == Weapon::Basic && machineSkills[7] > 0)) { if (zombie->burnTime <= 0) zombie->burnTick = .5f; zombie->burnTime = bullet->weapon == Weapon::Basic && machineSkills[7] > 0 ? 1.f + machineSkills[7] : 2.f; }
                     if (bullet->ammo == Ammo::Slow || (bullet->weapon == Weapon::Basic && machineSkills[8] > 0)) zombie->slowTime = bullet->weapon == Weapon::Basic && machineSkills[8] > 0 ? 1.f + machineSkills[8] : 2.f;
@@ -127,7 +140,9 @@ void Game::update(float dt) {
                         shakeTime = .22f; hitStop = .04f;
                         for (auto &other : zombies) if (other.id != hitId && other.phaseShield <= 0 && std::hypot(other.x-impactX, other.y-impactY) < 90) other.hp -= bulletDamage() * 2;
                     }
-                    if (defeated(*zombie)) { ++score; grantCoins((zombie->type == ZombieType::Boss ? 10 : 1) + (bullet->weapon == Weapon::Basic ? machineSkills[9] : 0)); zombie = zombies.erase(zombie); }
+                    const bool fatal = defeated(*zombie);
+                    recordImpact(impactX, impactY, fatal, zombie->type == ZombieType::Boss);
+                    if (fatal) { ++score; grantCoins((zombie->type == ZombieType::Boss ? 10 : 1) + (bullet->weapon == Weapon::Basic ? machineSkills[9] : 0)); zombie = zombies.erase(zombie); }
                     else ++zombie;
                     if (bullet->firstHit == 0) {
                         bool ricochet = bullet->weapon == Weapon::Basic && machineSkills[2] > 0;
@@ -149,13 +164,14 @@ void Game::update(float dt) {
                     consumed = true; break;
                 } else ++zombie;
             }
-            if (consumed || bullet->life <= 0 || bullet->y > 630 || bullet->x < 0 || bullet->x > 800) bullet = bullets.erase(bullet);
+            if (consumed || bullet->life <= 0 || bullet->y > RoadDepth::shotLimit || bullet->x < 0 || bullet->x > 800) bullet = bullets.erase(bullet);
             else ++bullet;
         }
         for (auto it = zombies.begin(); it != zombies.end();) {
             if (it->type != ZombieType::Boss && std::abs(it->x - carX) < 35 && std::abs(it->y - 105) < 52) {
                 --carHP;
                 ++crashes; carDamageFlash = .35f; shakeTime = .3f;
+                leaveBody(*it);
                 it = zombies.erase(it);
                 if (carHP <= 0) break;
             } else if (it->type != ZombieType::Boss && (it->y < -40 || it->x < -50 || it->x > 850)) it = zombies.erase(it);
