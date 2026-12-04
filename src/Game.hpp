@@ -22,9 +22,7 @@ struct Game {
     bool upgradeMachineSkill(int index);
     Weapon weapon = Weapon::Double;
     Ammo ammo = Ammo::Normal;
-    bool ownedWeapons[6] = {true, true, false, false, false, false};
     bool ownedAmmo[4] = {true, false, false, false};
-    static int weaponCost(Weapon w);
     static int ammoCost(Ammo a);
     unsigned long long nextZombieId = 1;
     bool upgradeMenu = false;
@@ -40,7 +38,6 @@ struct Game {
     bool defeated(Zombie &z);
     int maxCarHP() const;
     int armorCost() const;
-    static constexpr int doubleGunCost = 12;
     static constexpr int piercingCost = 15;
     static constexpr int repairCost = 3;
     static constexpr int maxLevel = 5;
@@ -50,6 +47,7 @@ struct Game {
     float shotInterval() const;
     int bulletDamage() const;
     int twinDamage() const;
+    int flameDamage() const;
     int normalZombieHP() const;
     float bulletSpeed() const;
 

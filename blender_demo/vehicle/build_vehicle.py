@@ -19,11 +19,15 @@ def clear():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.preferences.filepaths.save_version = 0
 
+def material_for(color):
+    mat = bpy.data.materials.get(str(color)) or bpy.data.materials.new(str(color))
+    mat.diffuse_color = (*[c**2.2 for c in color],1)
+    return mat
+
 def finish(name, color, bevel=0):
     obj = bpy.context.object
     obj.name = name
-    mat = bpy.data.materials.get(str(color)) or bpy.data.materials.new(str(color))
-    mat.diffuse_color = (*[c**2.2 for c in color],1)
+    mat = material_for(color)
     obj.data.materials.append(mat)
     if bevel:
         m = obj.modifiers.new("Скошенные кромки", "BEVEL")
@@ -73,7 +77,7 @@ def save(name, origin=(0,0,0), blue=False):
             n=(ev.matrix_world.to_3x3().inverted().transposed() @ tri.normal).normalized()
             light=.68+.32*max(0,n.dot(Vector((-.38,.48,.79))))
             highlight=0.
-            if name=="twin":
+            if name in ("twin","flame"):
                 # Отражения студийного света запекаем для компактного игрового рендера.
                 light=.58+.45*max(0,n.dot(Vector((-.48,.37,.79))))
                 light+=.12*max(0,n.dot(Vector((.78,-.18,.59))))
@@ -154,6 +158,10 @@ def twin_cannon():
         box("Панель индикации",(side*.32,.327,.40),(.20,.034,.06),graphite,.01)
         for k in (-1,0,1):
             box("Секция индикатора",(side*.32+k*.045,.347,.40),(.028,.012,.023),amber,.004)
+    setup_module_materials(armor,amber)
+    module_collection("TwinCannon",(0,-.56,.32))
+
+def setup_module_materials(armor,amber):
     for mat in bpy.data.materials:
         mat.use_nodes=True
         shader=mat.node_tree.nodes.get("Principled BSDF")
@@ -165,25 +173,83 @@ def twin_cannon():
         if mat.name==str(amber):
             shader.inputs["Emission Color"].default_value=mat.diffuse_color
             shader.inputs["Emission Strength"].default_value=.8
+def module_collection(name, focus):
     for area in bpy.context.screen.areas:
         if area.type=="VIEW_3D":
             view=area.spaces.active
             view.shading.color_type="MATERIAL"
             view.region_3d.view_rotation=Vector((-.6,-1,-.9)).to_track_quat("-Z","Y")
-            view.region_3d.view_location=(0,-.56,.32)
+            view.region_3d.view_location=focus
             view.region_3d.view_distance=3.5
-
-    parts=bpy.data.collections.new("TwinCannon")
+    parts=bpy.data.collections.new(name)
     bpy.context.scene.collection.children.link(parts)
     for obj in list(bpy.context.scene.objects):
         for old in list(obj.users_collection):
             old.objects.unlink(obj)
         parts.objects.link(obj)
 
+def flame_module():
+    graphite=(.15,.18,.20)
+    enamel=(.88,.46,.115)
+    hot=(1,.60,.21)
+    bronze=(.57,.37,.22)
+    silver=(.64,.66,.63)
+    dark_glass=(.10,.14,.15)
+    tube("Поворотная платформа",(0,0,.062),.39,.124,"Z",graphite,40)
+    tube("Кольцо платформы",(0,0,.128),.34,.04,"Z",bronze,40)
+    hull("Литой корпус",[(-.68,.125,.18,.43),(-.39,.23,.15,.57),
+                        (.27,.235,.14,.55),(.41,.19,.19,.43)],graphite)
+    box("Верхняя крышка",(0,-.055,.565),(.29,.50,.055),enamel,.023)
+    for index in range(3):
+        mark=box("Чёрная диагональ",(-.095+index*.094,.005,.595),(.033,.23,.004),graphite,.001)
+        mark.rotation_euler.z=.33
+    tube("Носовой кожух",(0,-.78,.40),.158,.53,"Y",silver,24)
+    tube("Термозащитный обод",(0,-1.15,.40),.192,.43,"Y",bronze,16)
+    tube("Тёмное углубление",(0,-1.369,.40),.143,.012,"Y",dark_glass,32)
+    tube("Янтарное кольцо",(0,-1.382,.40),.098,.013,"Y",hot,32)
+    tube("Торец сопла",(0,-1.392,.40),.062,.018,"Y",graphite,24)
+    for y in (-.70,-.82,-.94):
+        tube("Пластина радиатора",(0,y,.40),.178,.039,"Y",graphite,20)
+
+    for side in (-1,1):
+        x=side*.314
+        tank=tube("Боковая колба",(x,.10,.295),.142,.68,"Y",enamel,32)
+        tank.modifiers[0].width=.062
+        tank.modifiers[0].segments=4
+        for y in (-.09,.27):
+            tube("Хомут",(x,y,.295),.150,.044,"Y",graphite,28)
+        tube("Задняя крышка",(x,.434,.295),.093,.037,"Y",silver,24)
+        tube("Контрольное стекло",(x,.455,.295),.060,.018,"Y",dark_glass,24)
+        tube("Цветная метка",(x,.466,.295),.026,.007,"Y",hot,16)
+        # Декоративные перемычки следуют форме корпуса, силуэт читается сверху.
+        curve=bpy.data.curves.new("Защитный жгут","CURVE")
+        curve.dimensions="3D"
+        curve.bevel_depth=.025
+        curve.bevel_resolution=3
+        spline=curve.splines.new("BEZIER")
+        spline.bezier_points.add(3)
+        points=[(x,-.248,.327),(side*.37,-.43,.335),(side*.29,-.58,.42),(side*.13,-.65,.42)]
+        for point, position in zip(spline.bezier_points, points):
+            point.co=position
+            point.handle_left_type=point.handle_right_type="AUTO"
+        cable=bpy.data.objects.new("Защитный жгут",curve)
+        bpy.context.collection.objects.link(cable)
+        curve.materials.append(material_for(graphite))
+        bpy.ops.object.select_all(action="DESELECT")
+        cable.select_set(True)
+        bpy.context.view_layer.objects.active=cable
+        bpy.ops.object.convert(target="MESH")
+    box("Задняя панель",(0,.437,.324),(.325,.052,.13),graphite)
+    for x in (-.083,0,.083):
+        box("Индикатор",(x,.468,.337),(.049,.018,.036),hot,.008)
+    setup_module_materials(enamel,hot)
+    module_collection("FlameModule",(0,-.41,.30))
+
+
 import sys
-only_twin="--twin" in sys.argv
+single_module = next((name for name in ("twin","flame") if "--"+name in sys.argv), None)
 vehicle_stage=True
-if not only_twin and not (folder/'reconstruction.glb').exists():
+if not single_module and not (folder/'reconstruction.glb').exists():
     clear()
     body_shell()
     hull("Остекление рубки",[(-.96,.76,1.0,1.04),(-.46,.73,1.0,1.54),(.46,.74,1.0,1.54),(1.04,.80,1.0,1.05)],glass)
@@ -249,16 +315,16 @@ if not only_twin and not (folder/'reconstruction.glb').exists():
         plistlib.dump(dict(offset=[(socket[i]-origin[i])/scale for i in range(3)]),f)
 
 vehicle_stage=False
-for name in (["twin"] if only_twin else ["machine_gun","twin","scatter","flame","rocket","laser"]):
+for name in ([single_module] if single_module else ["machine_gun","twin","scatter","flame","rocket","laser"]):
     clear()
-    if name=="twin":
-        twin_cannon()
+    if name in ("twin","flame"):
+        (twin_cannon if name=="twin" else flame_module)()
         save(name)
         continue
     tube("Поворотный узел",(0,0,.09),.24,.18,'Z',steel)
     box("Корпус модуля",(0,-.06,.32),(.46,.70,.34),dark,.06)
     box("Крышка",(0,.0,.51),(.39,.51,.065),steel)
-    if name in ("machine_gun","twin","scatter"):
+    if name in ("machine_gun","scatter"):
         offsets=[0] if name=="machine_gun" else [-.16,.16]
         for x in offsets:
             tube("Кожух",(x,-.52,.36),.105,.56,'Y',steel)
@@ -270,22 +336,26 @@ for name in (["twin"] if only_twin else ["machine_gun","twin","scatter","flame",
             for z in [.30,.56]: tube("Кассета",(x,-.38,z),.16,1.12,'Y',(.37,.42,.29))
     else:
         tube("Эмиттер",(0,-.66,.36),.16,.90,'Y',steel)
-        accent=(.14,.84,.97) if name=="laser" else (.98,.47,.12)
+        accent=(.14,.84,.97)
         for y in [-.45,-.65,-.85,-1.05]: tube("Цветная секция",(0,y,.36),.17,.07,'Y',accent)
     save(name)
 
-if not only_twin and (folder/'reconstruction.glb').exists():
+if not single_module and (folder/'reconstruction.glb').exists():
     import runpy
     runpy.run_path(str(folder/'import_reconstruction.py'),run_name='__main__')
 
-# Сборочная сцена использует тот же съёмный модуль, что и игра.
-bpy.ops.wm.open_mainfile(filepath=str(folder/"car.blend"))
-with bpy.data.libraries.load(str(folder/"twin.blend"), link=True, relative=True) as (source, target):
-    target.collections=["TwinCannon"]
-mount=bpy.data.objects.new("Двойная пушка",None)
-bpy.context.scene.collection.objects.link(mount)
-mount.instance_type="COLLECTION"
-mount.instance_collection=target.collections[0]
-mount.parent=bpy.data.objects["WeaponSocket"]
-bpy.context.preferences.filepaths.save_version=0
-bpy.ops.wm.save_as_mainfile(filepath=str(folder/"interceptor_twin.blend"))
+# Сборочные сцены используют те же съёмные модули, что и игра.
+for name, collection, label in (("twin","TwinCannon","Двойная пушка"),
+                                ("flame","FlameModule","Огнемёт")):
+    if single_module and name != single_module:
+        continue
+    bpy.ops.wm.open_mainfile(filepath=str(folder/"car.blend"))
+    with bpy.data.libraries.load(str(folder/(name+".blend")), link=True, relative=True) as (_, target):
+        target.collections=[collection]
+    mount=bpy.data.objects.new(label,None)
+    bpy.context.scene.collection.objects.link(mount)
+    mount.instance_type="COLLECTION"
+    mount.instance_collection=target.collections[0]
+    mount.parent=bpy.data.objects["WeaponSocket"]
+    bpy.context.preferences.filepaths.save_version=0
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder/("interceptor_"+name+".blend")))

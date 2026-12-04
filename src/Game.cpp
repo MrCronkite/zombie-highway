@@ -11,7 +11,6 @@ bool Game::upgradeMachineSkill(int index) {
         --skillPoints; ++machineSkills[index]; return true;
     }
 
-int Game::weaponCost(Weapon w) { const int costs[] = {0, 12, 12, 16, 20, 24}; return costs[(int)w]; }
 
 int Game::ammoCost(Ammo a) { const int costs[] = {0, 15, 14, 14}; return costs[(int)a]; }
 
@@ -44,6 +43,7 @@ float Game::shotInterval() const { return (rapidFireTime > 0 ? 0.65f : 1.f) * 0.
 int Game::bulletDamage() const { return 1 + 2 * (damageLevel - 1); }
 // Урон одного ствола растёт вместе со здоровьем обычных зомби.
 int Game::twinDamage() const { return normalZombieHP() + 1 + bulletDamage(); }
+int Game::flameDamage() const { return bulletDamage() + 9; }
 int Game::normalZombieHP() const { return 10 + score / 4; }
 
 
@@ -70,9 +70,7 @@ bool Game::upgradeArmor() {
     }
 
 bool Game::selectWeapon(Weapon choice) {
-        if (!upgradeMenu) return false;
-        int i = (int)choice, price = weaponCost(choice);
-        if (!ownedWeapons[i]) { if (coins < price) return false; coins -= price; ownedWeapons[i] = true; }
+        if (!upgradeMenu || choice < Weapon::Basic || choice > Weapon::Laser) return false;
         weapon = choice; return true;
     }
 
@@ -107,7 +105,6 @@ void Game::toggleUpgradeMenu() {
 void Game::reset() {
         carX = 400; distance = 0; spawn = 0; cooldown = 0; flashTime = 0;
         score = 0; carHP = 3; coins = 0; damageLevel = speedLevel = fireRateLevel = armorLevel = 1; weapon = Weapon::Double; ammo = Ammo::Normal;
-        for (int i=0; i<6; ++i) ownedWeapons[i] = (i==0 || i==1);
         for (int i=0; i<4; ++i) ownedAmmo[i] = (i==0);
         nextZombieId = 1; upgradeMenu = false; skillsLocked = false;
         left = right = firing = false;

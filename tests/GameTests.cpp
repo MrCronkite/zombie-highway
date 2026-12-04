@@ -72,10 +72,38 @@ static void testOpeningPressure() {
     assert(g.createZombie(true).speed == 115.f);
 }
 
+static void testFlamethrower() {
+    Game g;
+    assert(!g.selectWeapon(Weapon::Flamethrower));
+    g.upgradeMenu = true;
+    for (int i=0; i<=int(Weapon::Laser); ++i) assert(g.selectWeapon(static_cast<Weapon>(i)));
+    assert(g.selectWeapon(Weapon::Flamethrower) && g.coins == 0);
+    g.upgradeMenu = false;
+    g.zombies.push_back({g.carX,215,0,20});
+    g.shoot();
+    for (int i=0; i<3; ++i) g.update(.05f);
+    assert(g.zombies.front().burnTime > 3 && g.zombies.front().hp == 10);
+    for (int i=0; i<10; ++i) g.update(.05f);
+    assert(g.zombies.front().hp == 8);
+
+    Game distant;
+    distant.spawn = 100;
+    distant.weapon = Weapon::Flamethrower;
+    distant.zombies = {{distant.carX,1900,0,20}, {distant.carX+35,2000,0,20}};
+    distant.shoot();
+    // Вторая струя проверяет собственный предел дальности без первой цели на пути.
+    distant.carX += 35;
+    distant.cooldown = 0;
+    distant.shoot();
+    for (int i=0; i<26; ++i) distant.update(.05f);
+    assert(distant.zombies[0].burnTime > 0);
+    assert(distant.zombies[1].burnTime == 0 && distant.bullets.empty());
+}
+
 int main() {
     Game loadout;
     loadout.reset();
-    assert(loadout.weapon == Weapon::Double && loadout.ownedWeapons[1]);
+    assert(loadout.weapon == Weapon::Double);
     loadout.score = 80;
     const int normalHP = loadout.normalZombieHP();
     const int armoredHP = 2 * normalHP;
@@ -104,6 +132,7 @@ int main() {
     loadout.distance = 1000.f;
     loadout.update(.05f);
     assert(loadout.bloodStains.empty() && loadout.casings.empty() && loadout.fallenZombies.empty());
+    testFlamethrower();
     testOpeningPressure();
     testBossPhasesAndReward();
     testWaveAndUnlocks();

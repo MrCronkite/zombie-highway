@@ -3,7 +3,7 @@
 | Файл | Содержимое |
 |---|---|
 | `vehicle/car.blend` | Кузов, упакованная текстура и крепление `WeaponSocket`. |
-| `vehicle/interceptor_twin.blend` | Кузов с двойной пушкой, подключённой из `twin.blend`. |
+| `vehicle/interceptor_twin.blend`, `vehicle/interceptor_flame.blend` | Кузов с двойной пушкой или огнемётом. |
 | `vehicle/{machine_gun,twin,scatter,flame,rocket,laser}.blend` | Сменные модули оружия. |
 | `fast_zombie/fast_zombie.blend` | Бегун, анимация бега и поза попадания. |
 | `realistic_boss/zombie_boss_game.blend` | Игровой босс со скелетом. |

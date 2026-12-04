@@ -86,7 +86,14 @@ void Game::update(float dt) {
         cooldown -= dt;
         flashTime = std::max(0.f, flashTime - dt);
         if (firing) shoot();
-        for (auto &bullet : bullets) { bullet.previousY=bullet.y; bullet.y += bullet.speed * dt; bullet.x += bullet.vx * dt; bullet.life -= dt; }
+        for (auto &bullet : bullets) {
+            float travelTime = bullet.weapon == Weapon::Flamethrower
+                ? std::clamp(bullet.life,0.f,dt) : dt;
+            bullet.previousY = bullet.y;
+            bullet.y += bullet.speed * travelTime;
+            bullet.x += bullet.vx * travelTime;
+            bullet.life -= dt;
+        }
         for (auto it = zombies.begin(); it != zombies.end();) {
             auto &z = *it;
             z.hitTime = std::max(0.f, z.hitTime - dt);
@@ -106,8 +113,9 @@ void Game::update(float dt) {
                 }
             }
             if (z.burnTime > 0) {
-                z.burnTime -= dt; z.burnTick -= dt;
-                if (z.burnTick <= 0) { --z.hp; z.burnTick = .5f; }
+                z.burnTick -= std::min(dt,z.burnTime);
+                z.burnTime = std::max(0.f,z.burnTime-dt);
+                if (z.burnTick <= 0) { z.hp -= z.burnDamage; z.burnTick += .5f; }
             }
             if (defeated(z)) { ++score; grantCoins(z.type == ZombieType::Boss ? 10 : 1); it = zombies.erase(it); }
             else ++it;
@@ -124,9 +132,12 @@ void Game::update(float dt) {
                     ++hits;
                     zombie->hitTime = 0.22f;
                     unsigned long long hitId = zombie->id;
-                    if (bullet->ammo == Ammo::Fire || bullet->weapon == Weapon::Flamethrower || (bullet->weapon == Weapon::Basic && machineSkills[7] > 0)) { if (zombie->burnTime <= 0) zombie->burnTick = .5f; zombie->burnTime = bullet->weapon == Weapon::Basic && machineSkills[7] > 0 ? 1.f + machineSkills[7] : 2.f; }
+                    if (bullet->weapon == Weapon::Flamethrower) zombie->ignite(3.2f,2);
+                    else if (bullet->weapon == Weapon::Basic && machineSkills[7] > 0) zombie->ignite(1.f+machineSkills[7]);
+                    else if (bullet->ammo == Ammo::Fire) zombie->ignite(2.f);
                     if (bullet->ammo == Ammo::Slow || (bullet->weapon == Weapon::Basic && machineSkills[8] > 0)) zombie->slowTime = bullet->weapon == Weapon::Basic && machineSkills[8] > 0 ? 1.f + machineSkills[8] : 2.f;
-                    int damage = bulletDamage() * (bullet->weapon == Weapon::Rocket ? 2 : 1);
+                    int damage = bullet->weapon == Weapon::Flamethrower
+                        ? flameDamage() : bulletDamage() * (bullet->weapon == Weapon::Rocket ? 2 : 1);
                     bool critical = false;
                     if (bullet->weapon == Weapon::Basic) {
                         damage += machineSkills[3];
