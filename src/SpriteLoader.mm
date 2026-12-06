@@ -28,9 +28,7 @@ NSImage *loadSprite(NSString *name) {
     // Дорога остаётся большой; остальные размеры учитывают экран Retina.
     NSInteger maxPixels = 384;
     if ([name hasPrefix:@"road"] || [name isEqualToString:@"menu_background.png"]) maxPixels = 2048;
-    else if ([name isEqualToString:@"laser_beam.png"]) maxPixels = 1024;
     else if ([name isEqualToString:@"bullet.png"]) maxPixels = 128;
-    else if ([name hasPrefix:@"flame_"]) maxPixels = 256;
     NSDictionary *options = @{
         (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
         (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @(maxPixels),

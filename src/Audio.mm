@@ -7,8 +7,11 @@
 @property (strong) NSArray<NSArray<AVAudioPlayer *> *> *weapons;
 @property (strong) NSArray<AVAudioPlayer *> *hits;
 @property (strong) NSArray<AVAudioPlayer *> *crashes;
-@property BOOL muted;
+@property (nonatomic, readwrite) BOOL muted;
 @end
+
+static const float MenuMusicVolume = .55f;
+static const float RunMusicVolume = .25f;
 
 @implementation GameAudio
 - (AVAudioPlayer *)player:(NSString *)name volume:(float)volume {
@@ -29,9 +32,9 @@
 }
 - (instancetype)init {
     if ((self = [super init])) {
-        _music = [self player:@"music.wav" volume:.25];
+        _music = [self player:@"music.wav" volume:MenuMusicVolume];
         _music.numberOfLoops = -1;
-        _weapons = @[[self pool:@"shot.wav" volume:.45], [self pool:@"double.wav" volume:.70], [self pool:@"shotgun.wav" volume:.5], [self pool:@"flamethrower.wav" volume:.4], [self pool:@"rocket.wav" volume:.5], [self pool:@"laser.wav" volume:.4]];
+        _weapons = @[[self pool:@"shot.wav" volume:.45], [self pool:@"double.wav" volume:.70], [self pool:@"shotgun.wav" volume:.5]];
         _hits = [self pool:@"hit.wav" volume:.5];
         _crashes = [self pool:@"crash.wav" volume:.6];
         _muted = [[NSUserDefaults standardUserDefaults] boolForKey:@"ZombieHighwayMuted"];
@@ -56,6 +59,9 @@
     }
 }
 - (void)playCrash { [self playFrom:self.crashes]; }
+- (void)setMenuMusic:(BOOL)menu {
+    [self.music setVolume:menu ? MenuMusicVolume : RunMusicVolume fadeDuration:.25];
+}
 - (void)toggleMute {
     self.muted = !self.muted;
     [[NSUserDefaults standardUserDefaults] setBool:self.muted forKey:@"ZombieHighwayMuted"];

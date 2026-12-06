@@ -3,11 +3,8 @@
 #include "RoadDepth.hpp"
 
 // Общие типы игрового мира не зависят от Cocoa.
-enum class Weapon { Basic, Double, Shotgun, Flamethrower, Rocket, Laser };
-namespace FlameShot {
-    inline constexpr float speed = 1500.f;
-    inline constexpr float lifetime = (RoadDepth::shotLimit - RoadDepth::projectileStart) / speed;
-}
+enum class Weapon { Basic, Double, Shotgun };
+inline constexpr int weaponCount = static_cast<int>(Weapon::Shotgun) + 1;
 enum class Ammo { Normal, Piercing, Fire, Slow };
 enum class ZombieType { Normal, Fast, Armored, Boss };
 struct Zombie {
@@ -22,11 +19,9 @@ struct Zombie {
     int bossPhase = 3;
     float phaseShield = 0, attackCooldown = 1;
     float runCycle = 0;
-    int burnDamage = 1;
-    void ignite(float duration, int damage = 1) {
-        if (burnTime <= 0) { burnTick = .4f; burnDamage = damage; }
+    void ignite(float duration) {
+        if (burnTime <= 0) burnTick = .4f;
         burnTime = std::max(burnTime,duration);
-        burnDamage = std::max(burnDamage,damage);
     }
 };
 struct FallenZombie {
@@ -39,6 +34,8 @@ struct Tracer {
     float carX, laneOffset, endY;
     bool hit;
     float time = duration;
+    float slope = 0;
+    bool pellet = false;
 };
 struct Casing {
     static constexpr float flight = .31f;

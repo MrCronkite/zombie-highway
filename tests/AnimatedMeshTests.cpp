@@ -24,10 +24,13 @@ int main() {
     assert(mesh.load("assets/vehicle/car_blue.mesh"));
     auto blueBody = frame(0, 0);
     assert(redBody != blueBody);
-    AnimatedMesh module;
-    assert(module.load("assets/vehicle/machine_gun.mesh"));
-    assert(mesh.attachStatic(module, {0,0,.17f}));
-    assert(frame(0, 0) != blueBody);
+    for (const char *name : {"assets/vehicle/machine_gun.mesh", "assets/vehicle/twin.mesh", "assets/vehicle/scatter.mesh"}) {
+        AnimatedMesh module;
+        AnimatedMesh body = mesh;
+        assert(module.load(name));
+        assert(body.attachStatic(module, {0,0,.17f}));
+        assert(body.render(0,0));
+    }
     assert(mesh.load("assets/fast_zombie/run.mesh"));
     auto runner = frame(0, 0);
     assert(runner != frame(.5f, 0));

@@ -77,7 +77,7 @@ def save(name, origin=(0,0,0), blue=False):
             n=(ev.matrix_world.to_3x3().inverted().transposed() @ tri.normal).normalized()
             light=.68+.32*max(0,n.dot(Vector((-.38,.48,.79))))
             highlight=0.
-            if name in ("twin","flame"):
+            if name in ("twin","scatter"):
                 # Отражения студийного света запекаем для компактного игрового рендера.
                 light=.58+.45*max(0,n.dot(Vector((-.48,.37,.79))))
                 light+=.12*max(0,n.dot(Vector((.78,-.18,.59))))
@@ -188,66 +188,35 @@ def module_collection(name, focus):
             old.objects.unlink(obj)
         parts.objects.link(obj)
 
-def flame_module():
-    graphite=(.15,.18,.20)
-    enamel=(.88,.46,.115)
-    hot=(1,.60,.21)
-    bronze=(.57,.37,.22)
-    silver=(.64,.66,.63)
-    dark_glass=(.10,.14,.15)
-    tube("Поворотная платформа",(0,0,.062),.39,.124,"Z",graphite,40)
-    tube("Кольцо платформы",(0,0,.128),.34,.04,"Z",bronze,40)
-    hull("Литой корпус",[(-.68,.125,.18,.43),(-.39,.23,.15,.57),
-                        (.27,.235,.14,.55),(.41,.19,.19,.43)],graphite)
-    box("Верхняя крышка",(0,-.055,.565),(.29,.50,.055),enamel,.023)
-    for index in range(3):
-        mark=box("Чёрная диагональ",(-.095+index*.094,.005,.595),(.033,.23,.004),graphite,.001)
-        mark.rotation_euler.z=.33
-    tube("Носовой кожух",(0,-.78,.40),.158,.53,"Y",silver,24)
-    tube("Термозащитный обод",(0,-1.15,.40),.192,.43,"Y",bronze,16)
-    tube("Тёмное углубление",(0,-1.369,.40),.143,.012,"Y",dark_glass,32)
-    tube("Янтарное кольцо",(0,-1.382,.40),.098,.013,"Y",hot,32)
-    tube("Торец сопла",(0,-1.392,.40),.062,.018,"Y",graphite,24)
-    for y in (-.70,-.82,-.94):
-        tube("Пластина радиатора",(0,y,.40),.178,.039,"Y",graphite,20)
-
+def scatter_module():
+    graphite = (.17,.20,.21)
+    brushed = (.55,.60,.59)
+    green = (.28,.43,.32)
+    amber = (1,.62,.22)
+    tube("Поворотная платформа",(0,0,.07),.36,.14,"Z",graphite,40)
+    tube("Обод платформы",(0,0,.13),.32,.045,"Z",brushed,36)
+    hull("Броневой затыльник",[(-.53,.20,.14,.39),(-.32,.29,.15,.55),
+                             (.22,.30,.15,.56),(.45,.22,.21,.44)],green)
+    hull("Короткий кожух",[(-1.11,.22,.25,.49),(-.94,.26,.23,.54),
+                         (-.43,.25,.22,.54)],graphite)
+    box("Кольцо кожуха",(0,-1.11,.378),(.46,.13,.255),brushed,.046)
+    tube("Торец сопла",(0,-1.187,.378),.117,.027,"Y",graphite,24)
+    tube("Внутренний обод",(0,-1.206,.378),.083,.022,"Y",brushed,24)
+    tube("Углубление",(0,-1.221,.378),.063,.012,"Y",tire,24)
     for side in (-1,1):
-        x=side*.314
-        tank=tube("Боковая колба",(x,.10,.295),.142,.68,"Y",enamel,32)
-        tank.modifiers[0].width=.062
-        tank.modifiers[0].segments=4
-        for y in (-.09,.27):
-            tube("Хомут",(x,y,.295),.150,.044,"Y",graphite,28)
-        tube("Задняя крышка",(x,.434,.295),.093,.037,"Y",silver,24)
-        tube("Контрольное стекло",(x,.455,.295),.060,.018,"Y",dark_glass,24)
-        tube("Цветная метка",(x,.466,.295),.026,.007,"Y",hot,16)
-        # Декоративные перемычки следуют форме корпуса, силуэт читается сверху.
-        curve=bpy.data.curves.new("Защитный жгут","CURVE")
-        curve.dimensions="3D"
-        curve.bevel_depth=.025
-        curve.bevel_resolution=3
-        spline=curve.splines.new("BEZIER")
-        spline.bezier_points.add(3)
-        points=[(x,-.248,.327),(side*.37,-.43,.335),(side*.29,-.58,.42),(side*.13,-.65,.42)]
-        for point, position in zip(spline.bezier_points, points):
-            point.co=position
-            point.handle_left_type=point.handle_right_type="AUTO"
-        cable=bpy.data.objects.new("Защитный жгут",curve)
-        bpy.context.collection.objects.link(cable)
-        curve.materials.append(material_for(graphite))
-        bpy.ops.object.select_all(action="DESELECT")
-        cable.select_set(True)
-        bpy.context.view_layer.objects.active=cable
-        bpy.ops.object.convert(target="MESH")
-    box("Задняя панель",(0,.437,.324),(.325,.052,.13),graphite)
-    for x in (-.083,0,.083):
-        box("Индикатор",(x,.468,.337),(.049,.018,.036),hot,.008)
-    setup_module_materials(enamel,hot)
-    module_collection("FlameModule",(0,-.41,.30))
-
+        box("Стальная боковина",(side*.281,-.36,.38),(.10,.60,.18),brushed,.03)
+        for y in (-.90,-.765,-.63):
+            box("Прорезь кожуха",(side*.115,y,.541),(.105,.058,.015),tire,.008)
+        tube("Болт",(side*.17,.14,.565),.035,.021,"Z",brushed,8)
+    box("Кромка затыльника",(0,.437,.366),(.39,.071,.15),graphite,.025)
+    for x in (-.105,0,.105):
+        box("Индикатор",(x,.478,.373),(.068,.017,.031),amber,.007)
+    box("Светлая полоса",(0,.015,.563),(.069,.43,.012),cream,.004)
+    setup_module_materials(green,amber)
+    module_collection("ScatterModule",(0,-.42,.31))
 
 import sys
-single_module = next((name for name in ("twin","flame") if "--"+name in sys.argv), None)
+single_module = next((name for name in ("twin","scatter") if "--"+name in sys.argv), None)
 vehicle_stage=True
 if not single_module and not (folder/'reconstruction.glb').exists():
     clear()
@@ -315,29 +284,19 @@ if not single_module and not (folder/'reconstruction.glb').exists():
         plistlib.dump(dict(offset=[(socket[i]-origin[i])/scale for i in range(3)]),f)
 
 vehicle_stage=False
-for name in ([single_module] if single_module else ["machine_gun","twin","scatter","flame","rocket","laser"]):
+for name in ([single_module] if single_module else ["machine_gun","twin","scatter"]):
     clear()
-    if name in ("twin","flame"):
-        (twin_cannon if name=="twin" else flame_module)()
+    if name in ("twin","scatter"):
+        (twin_cannon if name=="twin" else scatter_module)()
         save(name)
         continue
     tube("Поворотный узел",(0,0,.09),.24,.18,'Z',steel)
     box("Корпус модуля",(0,-.06,.32),(.46,.70,.34),dark,.06)
     box("Крышка",(0,.0,.51),(.39,.51,.065),steel)
-    if name in ("machine_gun","scatter"):
-        offsets=[0] if name=="machine_gun" else [-.16,.16]
-        for x in offsets:
-            tube("Кожух",(x,-.52,.36),.105,.56,'Y',steel)
-            tube("Ствол",(x,-.94,.36),.10 if name=="scatter" else .062,.34 if name=="scatter" else .55,'Y',dark)
-            tube("Наконечник",(x,-1.08 if name=="scatter" else -1.19,.36),.13 if name=="scatter" else .089,.13,'Y',steel)
-        box("Боковой короб",(.31,.04,.32),(.22,.42,.32),(.43,.45,.28))
-    elif name=="rocket":
-        for x in [-.18,.18]:
-            for z in [.30,.56]: tube("Кассета",(x,-.38,z),.16,1.12,'Y',(.37,.42,.29))
-    else:
-        tube("Эмиттер",(0,-.66,.36),.16,.90,'Y',steel)
-        accent=(.14,.84,.97)
-        for y in [-.45,-.65,-.85,-1.05]: tube("Цветная секция",(0,y,.36),.17,.07,'Y',accent)
+    tube("Кожух",(0,-.52,.36),.105,.56,'Y',steel)
+    tube("Ствол",(0,-.94,.36),.062,.55,'Y',dark)
+    tube("Наконечник",(0,-1.19,.36),.089,.13,'Y',steel)
+    box("Боковой короб",(.31,.04,.32),(.22,.42,.32),(.43,.45,.28))
     save(name)
 
 if not single_module and (folder/'reconstruction.glb').exists():
@@ -346,7 +305,7 @@ if not single_module and (folder/'reconstruction.glb').exists():
 
 # Сборочные сцены используют те же съёмные модули, что и игра.
 for name, collection, label in (("twin","TwinCannon","Двойная пушка"),
-                                ("flame","FlameModule","Огнемёт")):
+                                ("scatter","ScatterModule","Дробовик")):
     if single_module and name != single_module:
         continue
     bpy.ops.wm.open_mainfile(filepath=str(folder/"car.blend"))

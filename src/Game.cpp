@@ -2,12 +2,19 @@
 
 int Game::machineSkillMax(int index) { return index == 6 ? 1 : 3; }
 
+int Game::machineSkillPrerequisite(int index) {
+    constexpr int parents[] = {-1, 0, 1, 2, 0, 4, 5, 0, 7, 8};
+    return parents[index];
+}
+
 bool Game::machineSkillUnlocked(int index) const {
-        return index >= 0 && index < 10 && (index == 0 || machineSkills[index - 1] > 0);
-    }
+    if (index < 0 || index >= machineSkillCount) return false;
+    int parent = machineSkillPrerequisite(index);
+    return parent < 0 || machineSkills[parent] > 0;
+}
 
 bool Game::upgradeMachineSkill(int index) {
-        if (!upgradeMenu || skillsLocked || index < 0 || index >= 10 || !machineSkillUnlocked(index) || skillPoints <= 0 || machineSkills[index] >= machineSkillMax(index)) return false;
+        if (!upgradeMenu || skillsLocked || index < 0 || index >= machineSkillCount || !machineSkillUnlocked(index) || skillPoints <= 0 || machineSkills[index] >= machineSkillMax(index)) return false;
         --skillPoints; ++machineSkills[index]; return true;
     }
 
@@ -43,7 +50,7 @@ float Game::shotInterval() const { return (rapidFireTime > 0 ? 0.65f : 1.f) * 0.
 int Game::bulletDamage() const { return 1 + 2 * (damageLevel - 1); }
 // Урон одного ствола растёт вместе со здоровьем обычных зомби.
 int Game::twinDamage() const { return normalZombieHP() + 1 + bulletDamage(); }
-int Game::flameDamage() const { return bulletDamage() + 9; }
+int Game::pelletDamage() const { return bulletDamage() + 4; }
 int Game::normalZombieHP() const { return 10 + score / 4; }
 
 
@@ -70,7 +77,7 @@ bool Game::upgradeArmor() {
     }
 
 bool Game::selectWeapon(Weapon choice) {
-        if (!upgradeMenu || choice < Weapon::Basic || choice > Weapon::Laser) return false;
+        if (!upgradeMenu || choice < Weapon::Basic || choice > Weapon::Shotgun) return false;
         weapon = choice; return true;
     }
 
@@ -108,8 +115,8 @@ void Game::reset() {
         for (int i=0; i<4; ++i) ownedAmmo[i] = (i==0);
         nextZombieId = 1; upgradeMenu = false; skillsLocked = false;
         left = right = firing = false;
-        zombies.clear(); fallenZombies.clear(); bullets.clear(); tracers.clear(); casings.clear(); impacts.clear(); bloodStains.clear(); damageTexts.clear(); obstacles.clear(); pickups.clear(); animationTime = 0; waveNotice = 3; carDamageFlash = bossWarning = bossWinNotice = shakeTime = recoilTime = hitStop = 0; earnedCoins = lastWaveKills = waveStartScore = 0; bossWins = rocketsFired = 0;
-        wave = 1; remainingToSpawn = firstWaveZombies; obstacleTimer = 8; pickupTimer = 11; rapidFireTime = 0; laserHeat = laserLock = laserBeamTime = 0; laserBeamX = 400;
+        zombies.clear(); fallenZombies.clear(); bullets.clear(); tracers.clear(); casings.clear(); impacts.clear(); bloodStains.clear(); damageTexts.clear(); obstacles.clear(); pickups.clear(); animationTime = 0; waveNotice = 3; carDamageFlash = bossWarning = bossWinNotice = shakeTime = recoilTime = 0; earnedCoins = lastWaveKills = waveStartScore = 0; bossWins = 0;
+        wave = 1; remainingToSpawn = firstWaveZombies; obstacleTimer = 8; pickupTimer = 11; rapidFireTime = 0;
     }
 
 

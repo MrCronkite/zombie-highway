@@ -16,7 +16,9 @@ struct Game {
     static constexpr int initialSkillPoints = 28; // Девять навыков по три уровня и один одноуровневый.
     int skillPoints = initialSkillPoints;
     bool skillsLocked = false;
-    int machineSkills[10] = {};
+    static constexpr int machineSkillCount = 10;
+    int machineSkills[machineSkillCount] = {};
+    static int machineSkillPrerequisite(int index);
     static int machineSkillMax(int index);
     bool machineSkillUnlocked(int index) const;
     bool upgradeMachineSkill(int index);
@@ -29,10 +31,10 @@ struct Game {
     static constexpr int firstWaveZombies = 16;
     static constexpr float spawnInterval = .25f;
     int wave = 1, remainingToSpawn = firstWaveZombies;
-    float obstacleTimer = 8, pickupTimer = 11, rapidFireTime = 0, laserHeat = 0, laserLock = 0, laserBeamTime = 0, laserBeamX = 400;
-    float waveNotice = 3, carDamageFlash = 0, bossWarning = 0, bossWinNotice = 0, shakeTime = 0, recoilTime = 0, hitStop = 0;
+    float obstacleTimer = 8, pickupTimer = 11, rapidFireTime = 0;
+    float waveNotice = 3, carDamageFlash = 0, bossWarning = 0, bossWinNotice = 0, shakeTime = 0, recoilTime = 0;
     int earnedCoins = 0, lastWaveKills = 0, waveStartScore = 0;
-    unsigned bossWins = 0, rocketsFired = 0;
+    unsigned bossWins = 0;
     void grantCoins(int amount);
     // Каждая фаза босса требует отдельного смертельного попадания.
     bool defeated(Zombie &z);
@@ -47,7 +49,7 @@ struct Game {
     float shotInterval() const;
     int bulletDamage() const;
     int twinDamage() const;
-    int flameDamage() const;
+    int pelletDamage() const;
     int normalZombieHP() const;
     float bulletSpeed() const;
 
@@ -87,7 +89,16 @@ struct Game {
     void update(float dt);
 
 private:
+    void advanceRoadAndEffects(float dt);
+    void updateSpawnsAndRoadObjects(float dt);
+    void advanceShots(float dt);
+    void updateZombies(float dt);
+    void resolveProjectileHits();
+    void resolveZombieCollisions();
+
     void shootTwin();
+    void shootShotgun();
+    void traceShot(float offset, float slope, float rangeEnd, int damage, bool pellet);
     void leaveBody(const Zombie &z);
     void recordImpact(float x, float y, bool fatal, bool boss);
 };

@@ -4,12 +4,13 @@
 
 static void testBossPhasesAndReward() {
     Game g; g.spawn = g.obstacleTimer = g.pickupTimer = 100;
-    g.weapon = Weapon::Laser;
+    g.weapon = Weapon::Double;
     Zombie boss = g.createZombie(true);
+    boss.hp = boss.maxHP = g.twinDamage();
     boss.x = g.carX; boss.y = 400; boss.velocityX = boss.speed = 0;
     g.zombies.push_back(boss);
     for (int phase = 3; phase >= 1; --phase) {
-        g.cooldown = 0; g.laserLock = 0;
+        g.cooldown = 0;
         g.shoot();
         if (phase > 1) {
             assert(g.zombies.size() == 1 && g.zombies[0].bossPhase == phase-1);
@@ -33,6 +34,8 @@ static void testWaveAndUnlocks() {
     g.upgradeMenu = true;
     assert(!g.upgradeMachineSkill(1));
     assert(g.upgradeMachineSkill(0) && g.upgradeMachineSkill(1));
+    assert(g.machineSkillUnlocked(4) && g.machineSkillUnlocked(7));
+    assert(!g.machineSkillUnlocked(5) && !g.machineSkillUnlocked(8));
     g.skillsLocked = true; assert(!g.upgradeMachineSkill(2));
     g.reset();
     assert(g.machineSkills[0] == 1 && g.machineSkills[1] == 1);
@@ -52,8 +55,8 @@ static void testBossAttackAndReset() {
 
 static void testOrdinaryEnemyAndBossCannotEscape() {
     Game g; g.spawn = g.obstacleTimer = g.pickupTimer = 100;
-    g.remainingToSpawn = 0; g.weapon = Weapon::Laser;
-    Zombie ordinary = g.createZombie(); ordinary.x = g.carX; ordinary.y = 400; ordinary.hp = 10000;
+    g.remainingToSpawn = 0; g.weapon = Weapon::Double;
+    Zombie ordinary = g.createZombie(); ordinary.x = g.carX; ordinary.y = 400; ordinary.hp = g.twinDamage();
     g.zombies.push_back(ordinary); g.shoot();
     assert(g.zombies.empty() && g.score == 1);
     Zombie boss = g.createZombie(true); boss.x = 220; boss.y = 150; boss.velocityX = -100; boss.attackCooldown = 100;
@@ -72,32 +75,26 @@ static void testOpeningPressure() {
     assert(g.createZombie(true).speed == 115.f);
 }
 
-static void testFlamethrower() {
+static void testAvailableWeapons() {
     Game g;
-    assert(!g.selectWeapon(Weapon::Flamethrower));
+    assert(!g.selectWeapon(Weapon::Shotgun));
     g.upgradeMenu = true;
-    for (int i=0; i<=int(Weapon::Laser); ++i) assert(g.selectWeapon(static_cast<Weapon>(i)));
-    assert(g.selectWeapon(Weapon::Flamethrower) && g.coins == 0);
+    for (int i=0; i<weaponCount; ++i) assert(g.selectWeapon(static_cast<Weapon>(i)));
+    assert(!g.selectWeapon(static_cast<Weapon>(weaponCount)));
+    assert(g.weapon == Weapon::Shotgun && g.coins == 0);
     g.upgradeMenu = false;
-    g.zombies.push_back({g.carX,215,0,20});
+    g.zombies = {{338,330,0,10}, {400,330,0,10}, {463,330,0,10},
+                 {400,680,0,10}, {560,300,0,10}};
     g.shoot();
-    for (int i=0; i<3; ++i) g.update(.05f);
-    assert(g.zombies.front().burnTime > 3 && g.zombies.front().hp == 10);
-    for (int i=0; i<10; ++i) g.update(.05f);
-    assert(g.zombies.front().hp == 8);
-
-    Game distant;
-    distant.spawn = 100;
-    distant.weapon = Weapon::Flamethrower;
-    distant.zombies = {{distant.carX,1900,0,20}, {distant.carX+35,2000,0,20}};
-    distant.shoot();
-    // Вторая струя проверяет собственный предел дальности без первой цели на пути.
-    distant.carX += 35;
-    distant.cooldown = 0;
-    distant.shoot();
-    for (int i=0; i<26; ++i) distant.update(.05f);
-    assert(distant.zombies[0].burnTime > 0);
-    assert(distant.zombies[1].burnTime == 0 && distant.bullets.empty());
+    assert(g.bullets.empty() && g.tracers.size() == 15);
+    assert(g.score == 3 && g.zombies.size() == 2);
+    assert(g.zombies[0].hp == 10 && g.zombies[1].hp == 10);
+    g.reset();
+    g.upgradeMenu = true;
+    assert(g.selectWeapon(Weapon::Basic));
+    g.upgradeMenu = false;
+    g.shoot();
+    assert(g.bullets.size() == 1);
 }
 
 int main() {
@@ -132,7 +129,7 @@ int main() {
     loadout.distance = 1000.f;
     loadout.update(.05f);
     assert(loadout.bloodStains.empty() && loadout.casings.empty() && loadout.fallenZombies.empty());
-    testFlamethrower();
+    testAvailableWeapons();
     testOpeningPressure();
     testBossPhasesAndReward();
     testWaveAndUnlocks();

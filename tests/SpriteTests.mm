@@ -10,9 +10,8 @@ int main() { @autoreleasepool {
     NSImage *boss = loadSprite(@"zombie_boss.png");
     NSImage *bullet = loadSprite(@"bullet.png");
     assert(road && menu && boss && bullet);
-    for (NSString *name in @[@"app_icon.png", @"car.png", @"muzzle_flash.png", @"laser_beam.png",
-                              @"zombie.png", @"zombie_step.png", @"zombie_hit.png", @"zombie_armored.png",
-                              @"flame_01.png", @"flame_02.png", @"flame_03.png"]) {
+    for (NSString *name in @[@"app_icon.png", @"car.png", @"muzzle_flash.png",
+                              @"zombie.png", @"zombie_step.png", @"zombie_hit.png", @"zombie_armored.png"]) {
         assert(loadSprite(name));
     }
     NSRect bounds = NSZeroRect;
